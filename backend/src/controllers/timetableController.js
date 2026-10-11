@@ -4,6 +4,7 @@ const AcademicContext = require('../models/AcademicContext');
 const Course = require('../models/Course');
 const Faculty = require('../models/Faculty');
 const HODFacultyAllocation = require('../models/HODFacultyAllocation');
+const TCAllocationProposal = require('../models/TCAllocationProposal');
 const {
   transitionTimetableStatus,
   solveAndPersistTimetable,
@@ -830,20 +831,12 @@ async function createSession(req, res, next) {
     }
 
     // 4. Server-Side HOD Faculty Allocation Resolution & Enforcement (NO WORKLOAD FALLBACK)
+    let authoritativeAllocation = null;
     const hodAllocs = await HODFacultyAllocation.find({
       academicContextId: finalContextId,
       courseCode: normalizedCourseCode,
       status: { $ne: 'REJECTED' },
     });
-
-    if (hodAllocs.length === 0) {
-      return errorResponse(
-        res,
-        `This course has no HOD Course → Faculty allocation.`,
-        409,
-        'HOD_ALLOCATION_REQUIRED'
-      );
-    }
 
     if (hodAllocs.length > 1) {
       return errorResponse(
@@ -854,7 +847,29 @@ async function createSession(req, res, next) {
       );
     }
 
-    const authoritativeAllocation = hodAllocs[0];
+    if (hodAllocs.length === 1) {
+      authoritativeAllocation = hodAllocs[0];
+    } else {
+      // Look for active TC proposal as design-phase allocation
+      const tcProposal = await TCAllocationProposal.findOne({
+        academicContextId: finalContextId,
+        courseCode: normalizedCourseCode,
+        status: { $in: ['DRAFT', 'SUBMITTED', 'APPROVED'] },
+      });
+      if (tcProposal) {
+        authoritativeAllocation = tcProposal;
+      }
+    }
+
+    if (!authoritativeAllocation) {
+      return errorResponse(
+        res,
+        `This course has no HOD Course → Faculty allocation.`,
+        409,
+        'HOD_ALLOCATION_REQUIRED'
+      );
+    }
+
     const submittedFacultyId = facultyId.trim();
 
     const assignments =

@@ -127,6 +127,7 @@ async function saveProposal(req, res, next) {
       timetableMapping: validation.timetableMapping,
       status: targetStatus,
       proposedBy: req.user ? req.user.name || req.user.email : 'TC',
+      assignedBy: 'TC',
       remarks: null,
       reviewedBy: null,
       reviewedAt: null,

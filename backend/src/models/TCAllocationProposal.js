@@ -103,6 +103,10 @@ const tcAllocationProposalSchema = new mongoose.Schema(
       required: true,
       default: 'TC',
     },
+    assignedBy: {
+      type: String,
+      default: 'TC',
+    },
     status: {
       type: String,
       enum: ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'],

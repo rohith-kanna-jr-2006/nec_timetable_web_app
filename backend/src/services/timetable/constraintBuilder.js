@@ -11,6 +11,7 @@ const TimetableSession = require('../../models/TimetableSession');
 const Course = require('../../models/Course');
 const Faculty = require('../../models/Faculty');
 const HODFacultyAllocation = require('../../models/HODFacultyAllocation');
+const TCAllocationProposal = require('../../models/TCAllocationProposal');
 const FacultyAvailability = require('../../models/FacultyAvailability');
 const { DEFAULT_DAYS, DEFAULT_PERIODS } = require('./timetableGrid');
 const { resolveSemesterForContext } = require('./semesterResolver');
@@ -281,19 +282,12 @@ async function buildSchedulingContext(input = {}) {
     const { course, requestedFacultyId, requestedPeriods, requestedType } = entry;
     const courseCode = course.courseCode.toUpperCase().trim();
 
+    let allocation = null;
     const hodAllocs = await HODFacultyAllocation.find({
       academicContextId: context._id,
       courseCode,
       status: { $ne: 'REJECTED' },
     });
-
-    if (hodAllocs.length === 0) {
-      throw new ConstraintBuilderError(
-        `Course '${courseCode}' (${course.courseName}) has no authoritative HOD Course → Faculty allocation for ${context.year} Sec ${context.section}.`,
-        'HOD_ALLOCATION_REQUIRED',
-        { courseCode, courseName: course.courseName, academicContextId: context._id }
-      );
-    }
 
     if (hodAllocs.length > 1) {
       throw new ConstraintBuilderError(
@@ -303,7 +297,27 @@ async function buildSchedulingContext(input = {}) {
       );
     }
 
-    const allocation = hodAllocs[0];
+    if (hodAllocs.length === 1) {
+      allocation = hodAllocs[0];
+    } else {
+      // Look for active TC proposal as design-phase allocation
+      const tcProposal = await TCAllocationProposal.findOne({
+        academicContextId: context._id,
+        courseCode,
+        status: { $in: ['DRAFT', 'SUBMITTED', 'APPROVED'] },
+      });
+      if (tcProposal) {
+        allocation = tcProposal;
+      }
+    }
+
+    if (!allocation) {
+      throw new ConstraintBuilderError(
+        `Course '${courseCode}' (${course.courseName}) has no authoritative HOD Course → Faculty allocation for ${context.year} Sec ${context.section}.`,
+        'HOD_ALLOCATION_REQUIRED',
+        { courseCode, courseName: course.courseName, academicContextId: context._id }
+      );
+    }
     const resolvedFacultyAssignments = [];
 
     if (Array.isArray(allocation.facultyAssignments) && allocation.facultyAssignments.length > 0) {

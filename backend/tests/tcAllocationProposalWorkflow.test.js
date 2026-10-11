@@ -44,6 +44,7 @@ const TimetableVersion = require('../src/models/TimetableVersion');
 const TimetableSession = require('../src/models/TimetableSession');
 const { generateToken } = require('../src/utils/generateToken');
 const { seedTimetable } = require('../src/seeds/seedTimetable');
+const { computeTimetableEligibility } = require('../src/services/tcDesignContextService');
 
 let passCount = 0;
 let failCount = 0;
@@ -529,61 +530,128 @@ async function run() {
   assert(reviseRes.statusCode === 200, `TC revise rejected proposal returns HTTP 200 (got: ${reviseRes.statusCode})`);
   assert(reviseRes.body.data.status === 'DRAFT', `Revised proposal status returned to DRAFT (got: ${reviseRes.body.data.status})`);
 
-  // 18. Revised proposal can be resubmitted
-  console.log('\n--- 18. Revised Proposal Can Be Resubmitted ---');
-  const resubmitRes = await makeRequest(app, {
-    method: 'PATCH',
-    path: `/api/tc-proposals/${prop2Id}/submit`,
-    headers: { Authorization: `Bearer ${tcToken}` },
-  });
-  assert(resubmitRes.statusCode === 200, `TC resubmit returns HTTP 200 (got: ${resubmitRes.statusCode})`);
-  assert(resubmitRes.body.data.status === 'SUBMITTED', 'Resubmitted proposal status is SUBMITTED');
+  // ------------------------------------------------------------
+  // STEP 6: VERIFY COMPUTE TIMETABLE ELIGIBILITY & TC DRAFT GENERATION
+  // ------------------------------------------------------------
 
-  // 19. Unapproved proposal is not used for generation
-  console.log('\n--- 19. Unapproved Proposal Not Used for Generation ---');
-  const designCtxRes = await makeRequest(app, {
-    method: 'GET',
-    path: `/api/timetable/design-context/${ctxAId}`,
-    headers: { Authorization: `Bearer ${tcToken}` },
-  });
-  assert(designCtxRes.statusCode === 200, 'Design context fetch succeeds');
-  const unapprovedInDesign = (designCtxRes.body.data && designCtxRes.body.data.courses || []).find((c) => c.courseCode === '22MAN8R');
-  assert(
-    !unapprovedInDesign || unapprovedInDesign.allocationStatus === 'UNALLOCATED',
-    'Unapproved proposal is not considered allocated in design context'
+  // 1. Valid TC DRAFT -> eligible
+  console.log('\n--- 1. Valid TC DRAFT -> Eligible ---');
+  const validTcTheory = computeTimetableEligibility(
+    'COMPLETE',
+    { rule: 'THEORY_SINGLE' },
+    [],
+    { status: 'DRAFT', assignedBy: 'TC' }
   );
+  assert(validTcTheory.eligible === true && validTcTheory.reason === null, 'Valid TC DRAFT THEORY is eligible (eligible: true, reason: null)');
 
-  const prematureGenRes = await makeRequest(app, {
-    method: 'POST',
-    path: '/api/timetable/generate-from-context',
+  const validTcLab = computeTimetableEligibility(
+    'COMPLETE_2',
+    { rule: 'LAB_2_TO_3' },
+    [],
+    { status: 'DRAFT', assignedBy: 'TC' }
+  );
+  assert(validTcLab.eligible === true && validTcLab.reason === null, 'Valid TC DRAFT LAB is eligible (eligible: true, reason: null)');
+
+  // 2. Invalid TC DRAFT -> not eligible
+  console.log('\n--- 2. Invalid TC DRAFT -> Not Eligible ---');
+  const invalidTcLab = computeTimetableEligibility(
+    'PRIMARY_ONLY',
+    { rule: 'LAB_2_TO_3' },
+    [],
+    { status: 'DRAFT', assignedBy: 'TC' }
+  );
+  assert(invalidTcLab.eligible === false && invalidTcLab.reason === 'TC_FACULTY_ALLOCATION_INCOMPLETE', 'Incomplete TC DRAFT LAB returns TC_FACULTY_ALLOCATION_INCOMPLETE');
+
+  const invalidTcSas = computeTimetableEligibility(
+    'ENGLISH_MISSING',
+    { rule: 'MC_SAS' },
+    [],
+    { status: 'DRAFT', assignedBy: 'TC' }
+  );
+  assert(invalidTcSas.eligible === false && invalidTcSas.reason === 'ENGLISH_FACULTY_REQUIRED', 'TC DRAFT SAS missing English returns ENGLISH_FACULTY_REQUIRED');
+
+  // 3. TC DRAFT with invalid faculty -> validation failure
+  console.log('\n--- 3. TC DRAFT with Invalid Faculty -> Validation Failure ---');
+  const invalidFacultyTcDraft = computeTimetableEligibility(
+    'COMPLETE',
+    { rule: 'THEORY_SINGLE' },
+    [{ facultyId: 'NON_EXISTENT', error: 'FACULTY_NOT_FOUND' }],
+    { status: 'DRAFT', assignedBy: 'TC' }
+  );
+  assert(invalidFacultyTcDraft.eligible === false && invalidFacultyTcDraft.reason === 'FACULTY_VALIDATION_ERROR', 'TC DRAFT with invalid faculty fails with FACULTY_VALIDATION_ERROR');
+
+  // 4. HOD allocation behavior unchanged
+  console.log('\n--- 4. HOD Allocation Behavior Unchanged ---');
+  const validHod = computeTimetableEligibility(
+    'COMPLETE',
+    { rule: 'THEORY_SINGLE' },
+    [],
+    { status: 'APPROVED', assignedBy: 'HOD' }
+  );
+  assert(validHod.eligible === true && validHod.reason === null, 'Valid HOD allocation is eligible');
+
+  const incompleteHod = computeTimetableEligibility(
+    'INCOMPLETE',
+    { rule: 'LAB_2_TO_3' },
+    [],
+    { status: 'APPROVED', assignedBy: 'HOD' }
+  );
+  assert(incompleteHod.eligible === false && incompleteHod.reason === 'HOD_FACULTY_ALLOCATION_INCOMPLETE', 'Incomplete HOD allocation returns HOD_FACULTY_ALLOCATION_INCOMPLETE');
+
+  const unallocated = computeTimetableEligibility(
+    'UNALLOCATED',
+    { rule: 'THEORY_SINGLE' },
+    [],
+    null
+  );
+  assert(unallocated.eligible === false && unallocated.reason === 'HOD_FACULTY_ALLOCATION_REQUIRED', 'Unallocated course returns HOD_FACULTY_ALLOCATION_REQUIRED');
+
+  // 5. TC DRAFT does not become approved HOD allocation
+  console.log('\n--- 5. TC DRAFT Does Not Become Approved HOD Allocation ---');
+  const directHodAlloc = await HODFacultyAllocation.findOne({
+    academicContextId: contextA._id,
+    courseCode: '22MAN8R',
+    status: 'APPROVED',
+  });
+  assert(!directHodAlloc, 'TC DRAFT proposal exists without creating an approved HODFacultyAllocation');
+
+  // 6. TC DRAFT is context-scoped
+  console.log('\n--- 6. TC DRAFT Is Context-Scoped ---');
+  const ctxBProposalsRes = await makeRequest(app, {
+    method: 'GET',
+    path: `/api/tc-proposals/context/${ctxBId}`,
     headers: { Authorization: `Bearer ${tcToken}` },
-    body: { academicContextId: ctxAId },
   });
-  assert(prematureGenRes.statusCode === 409, `Generation with unapproved proposal blocked with HTTP 409 (got: ${prematureGenRes.statusCode})`);
+  assert(ctxBProposalsRes.statusCode === 200, 'GET TC proposals for Context B returns HTTP 200');
+  const bProposals = Array.isArray(ctxBProposalsRes.body.data) ? ctxBProposalsRes.body.data : (ctxBProposalsRes.body.data && ctxBProposalsRes.body.data.proposals) || [];
+  assert(bProposals.length === 0, 'TC DRAFT in Context A does not leak into Context B');
 
-  // 20. Approved allocation is used by generateFromContext
-  console.log('\n--- 20. Approved Allocation Used by generateFromContext ---');
-  const approve2Res = await makeRequest(app, {
-    method: 'PATCH',
-    path: `/api/tc-proposals/${prop2Id}/approve`,
-    headers: { Authorization: `Bearer ${hodToken}` },
+  const proposalInB = await TCAllocationProposal.findOne({
+    academicContextId: contextB._id,
+    courseCode: '22MAN8R',
   });
-  assert(approve2Res.statusCode === 200, 'HOD approves resubmitted proposal (HTTP 200)');
+  assert(!proposalInB, 'Context B does not inherit TC DRAFT proposal from Context A');
 
-  // Ensure all Semester V courses have approved allocations with valid non-conflicting faculty
+  // 7. TC DRAFT reaches generation-readiness
+  console.log('\n--- 7. TC DRAFT Reaches Generation-Readiness ---');
+  // Ensure all other courses in Context A have valid allocations
   const coreV = [
     { code: '22CSC14', fid: 'FWL-04', type: 'THEORY' },
-    { code: '22CSC15', fid: 'FWL-05', type: 'THEORY' },
+    { code: '22CSC15', fid: 'FWL-14', type: 'THEORY' },
     { code: '22CSC16', fid: 'FWL-03', type: 'THEORY' },
+    { code: '22CSX42', fid: 'FWL-06', type: 'THEORY' },
     { code: '22CSP09', fid: 'FWL-14', type: 'LAB', addFid: 'FWL-08' },
-    { code: '22CSP10', fid: 'FWL-03', type: 'LAB', addFid: 'FWL-12' },
+    { code: '22CSP10', fid: 'FWL-03', type: 'LAB', addFid: 'FWL-04' },
   ];
 
   for (const c of coreV) {
     const isLab = c.type === 'LAB';
     const assignments = isLab
-      ? [{ facultyId: c.fid, role: 'PRIMARY' }, { facultyId: c.addFid, role: 'ADDITIONAL' }]
-      : [{ facultyId: c.fid, role: 'THEORY' }];
+      ? [
+          { facultyId: c.fid, role: 'PRIMARY', source: 'THEORY_LINKED' },
+          { facultyId: c.addFid, role: 'ADDITIONAL', source: 'MANUAL' },
+        ]
+      : [{ facultyId: c.fid, role: 'THEORY', source: 'MANUAL' }];
 
     await HODFacultyAllocation.findOneAndUpdate(
       { academicContextId: contextA._id, courseCode: c.code },
@@ -603,7 +671,20 @@ async function run() {
     );
   }
 
-  // Create clean TimetableVersion for generation
+  const designCtxRes = await makeRequest(app, {
+    method: 'GET',
+    path: `/api/timetable/design-context/${ctxAId}`,
+    headers: { Authorization: `Bearer ${tcToken}` },
+  });
+  assert(designCtxRes.statusCode === 200, 'Design context fetch succeeds (HTTP 200)');
+  const manCourse = (designCtxRes.body.data.courses || []).find((c) => c.courseCode === '22MAN8R');
+  assert(manCourse && manCourse.timetableEligible === true, 'TC DRAFT course 22MAN8R is timetableEligible in design context');
+  assert(manCourse && manCourse.timetableEligibilityReason === null, 'TC DRAFT course 22MAN8R has null eligibility reason');
+  assert(designCtxRes.body.data.readiness.allRequiredAllocationsComplete === true, 'Design context readiness has allRequiredAllocationsComplete === true');
+  assert(designCtxRes.body.data.readiness.state !== 'ALLOCATION_INCOMPLETE', 'Design context readiness state is not blocked (not ALLOCATION_INCOMPLETE)');
+
+  // 8. generateFromContext uses the correct validated TC design input
+  console.log('\n--- 8. generateFromContext Uses Validated TC Design Input ---');
   const tv = await TimetableVersion.create({
     academicContextId: contextA._id,
     academicYear: '2026-27',
@@ -611,11 +692,12 @@ async function run() {
     department: 'CSE',
     year: 'III Year',
     section: 'A',
-    label: 'TC-Proposal-Approved-Gen-Run',
+    version: 99,
+    versionLabel: 'v99 TC Integration Test',
     status: 'DRAFT',
   });
 
-  const fullGenRes = await makeRequest(app, {
+  const genRes = await makeRequest(app, {
     method: 'POST',
     path: '/api/timetable/generate-from-context',
     headers: { Authorization: `Bearer ${tcToken}` },
@@ -625,23 +707,106 @@ async function run() {
       generationSeed: 42,
     },
   });
-  const createdCount = fullGenRes.body.data && (fullGenRes.body.data.sessionsCreated || fullGenRes.body.data.sessionCount || (fullGenRes.body.data.sessions && fullGenRes.body.data.sessions.length));
-  assert(createdCount > 0, `Sessions were generated using approved allocations (count: ${createdCount})`);
+  assert(genRes.statusCode === 201, `generate-from-context succeeds with HTTP 201 (got: ${genRes.statusCode})`);
+  const createdSessionsCount = genRes.body.data && (genRes.body.data.sessionsCreated || (genRes.body.data.sessions && genRes.body.data.sessions.length));
+  assert(createdSessionsCount > 0, `Sessions were generated using validated TC design input (count: ${createdSessionsCount})`);
 
-  // Verify that the session generated for 22MAN8R has the approved faculty
   const manSessions = await TimetableSession.find({
     timetableVersionId: tv._id,
     courseCode: '22MAN8R',
   });
-  assert(manSessions.length > 0, `Generated timetable includes sessions for 22MAN8R approved from TC proposal (count: ${manSessions.length})`);
+  assert(manSessions.length > 0, `Generated timetable includes sessions for TC DRAFT course 22MAN8R (count: ${manSessions.length})`);
+  const scheduledFids = manSessions.map((s) => s.facultyId);
+  assert(
+    scheduledFids.includes(mathsFac.facultyId) || scheduledFids.includes(engFac.facultyId),
+    'Generated session for 22MAN8R matches TC-assigned faculty'
+  );
+
+  // 9. HOD approval is still required after generation
+  console.log('\n--- 9. HOD Approval Required After Generation ---');
+  const genVersion = await TimetableVersion.findById(tv._id);
+  assert(genVersion.status === 'GENERATED', 'Generated version is in status GENERATED');
+
+  // TC cannot approve own timetable version directly
+  const tcApproveVersionRes = await makeRequest(app, {
+    method: 'PATCH',
+    path: `/api/timetable/version/${tv._id}/status`,
+    headers: { Authorization: `Bearer ${tcToken}` },
+    body: { status: 'APPROVED' },
+  });
+  assert(tcApproveVersionRes.statusCode === 403, 'TC cannot approve own timetable version (HTTP 403)');
+
+  // TC submits version for HOD review
+  const tcSubmitVersionRes = await makeRequest(app, {
+    method: 'PATCH',
+    path: `/api/timetable/version/${tv._id}/status`,
+    headers: { Authorization: `Bearer ${tcToken}` },
+    body: { status: 'PENDING_HOD_APPROVAL' },
+  });
+  assert(tcSubmitVersionRes.statusCode === 200, 'TC submits version to PENDING_HOD_APPROVAL (HTTP 200)');
+
+  // HOD approves the timetable version
+  const hodApproveVersionRes = await makeRequest(app, {
+    method: 'PATCH',
+    path: `/api/timetable/version/${tv._id}/status`,
+    headers: { Authorization: `Bearer ${hodToken}` },
+    body: { status: 'APPROVED' },
+  });
+  assert(hodApproveVersionRes.statusCode === 200, 'HOD approves timetable version (HTTP 200)');
+
+  const finalApprovedVersion = await TimetableVersion.findById(tv._id);
+  assert(finalApprovedVersion.status === 'APPROVED', 'Timetable version status is successfully APPROVED by HOD');
+
+  // 10. HOD rejection still returns the timetable to TC revision flow
+  console.log('\n--- 10. HOD Rejection Returns to TC Revision Flow ---');
+  // TC submits proposal
+  const submitBeforeRejectRes = await makeRequest(app, {
+    method: 'PATCH',
+    path: `/api/tc-proposals/${prop2Id}/submit`,
+    headers: { Authorization: `Bearer ${tcToken}` },
+  });
+  assert(submitBeforeRejectRes.statusCode === 200, 'TC submits proposal for HOD review (HTTP 200)');
+  assert(submitBeforeRejectRes.body.data.status === 'SUBMITTED', 'Proposal is SUBMITTED');
+
+  // HOD rejects proposal with remarks
+  const rejectPropRes = await makeRequest(app, {
+    method: 'PATCH',
+    path: `/api/tc-proposals/${prop2Id}/reject`,
+    headers: { Authorization: `Bearer ${hodToken}` },
+    body: { remarks: 'Schedule conflict on Friday' },
+  });
+  assert(rejectPropRes.statusCode === 200, 'HOD rejects proposal with remarks (HTTP 200)');
+  assert(rejectPropRes.body.data.status === 'REJECTED', 'Proposal status transitioned to REJECTED');
+  assert(rejectPropRes.body.data.remarks === 'Schedule conflict on Friday', 'Rejection remarks saved');
+
+  // TC revises rejected proposal
+  const reReviseRes = await makeRequest(app, {
+    method: 'PUT',
+    path: `/api/tc-proposals/context/${ctxAId}/course/22MAN8R`,
+    headers: { Authorization: `Bearer ${tcToken}` },
+    body: {
+      facultyAssignments: [
+        { facultyId: mathsFac.facultyId, role: 'MATHS_BME' },
+        { facultyId: engFac.facultyId, role: 'ENGLISH' },
+      ],
+      allocationType: 'SAS',
+    },
+  });
+  assert(reReviseRes.statusCode === 200, 'TC revises rejected proposal (HTTP 200)');
+  assert(reReviseRes.body.data.status === 'DRAFT', 'Revised proposal returned to DRAFT');
+
+  // TC resubmits revised proposal
+  const reSubmitRes = await makeRequest(app, {
+    method: 'PATCH',
+    path: `/api/tc-proposals/${prop2Id}/submit`,
+    headers: { Authorization: `Bearer ${tcToken}` },
+  });
+  assert(reSubmitRes.statusCode === 200, 'TC resubmits revised proposal (HTTP 200)');
+  assert(reSubmitRes.body.data.status === 'SUBMITTED', 'Resubmitted proposal is SUBMITTED');
 
   // Cleanup
   await TCAllocationProposal.deleteMany({ academicContextId: { $in: [contextA._id, contextB._id] } });
   await User.deleteMany({ email: { $in: [tcEmail, hodEmail] } });
-  await HODFacultyAllocation.findOneAndUpdate(
-    { academicContextId: contextA._id, courseCode: '22MAN8R' },
-    { $set: { facultyId: 'MAT-001', facultyName: 'Mathematics Faculty', facultyAssignments: [{ facultyId: 'MAT-001', role: 'THEORY' }] } }
-  );
   if (tv) {
     await TimetableSession.deleteMany({ timetableVersionId: tv._id });
     await TimetableVersion.findByIdAndDelete(tv._id);

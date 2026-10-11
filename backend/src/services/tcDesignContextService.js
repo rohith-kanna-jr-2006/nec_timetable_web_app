@@ -21,6 +21,7 @@ const AcademicContext = require('../models/AcademicContext');
 const Course = require('../models/Course');
 const Faculty = require('../models/Faculty');
 const HODFacultyAllocation = require('../models/HODFacultyAllocation');
+const TCAllocationProposal = require('../models/TCAllocationProposal');
 const TimetableVersion = require('../models/TimetableVersion');
 const { resolveSemesterForContext } = require('./timetable/semesterResolver');
 const { R22_ELECTIVE_SLOT_MAP } = require('../data/r22CurriculumMaster');
@@ -154,48 +155,82 @@ function resolveAuthoritativeFacultyAssignments(allocation, facultyMap, policy) 
 /**
  * Determines whether a course is eligible for timetable scheduling.
  *
+ * Deterministic Evaluation Order:
+ * 1. MC_OPTIONAL_MAPPING special handling (Induction Programme)
+ * 2. Faculty validation errors (inactive or missing faculty in database)
+ * 3. TC DRAFT allocation (operational timetable-design input)
+ * 4. HOD allocation (authoritative governance allocation)
+ * 5. No allocation / default
+ *
  * @param {string} allocationStatus   - computeAllocationStatus() result
  * @param {Object} policy             - getCourseAllocationPolicy() result
  * @param {Array}  validationErrors   - Faculty validation errors
+ * @param {Object} [allocation]       - Allocation / proposal document (lean)
  * @returns {{ eligible: boolean, reason: string|null }}
  */
-function computeTimetableEligibility(allocationStatus, policy, validationErrors) {
-  // MC_OPTIONAL_MAPPING with disabled mapping is always eligible (not a blocker)
-  if (policy.rule === ALLOCATION_RULES.MC_OPTIONAL_MAPPING) {
+function computeTimetableEligibility(allocationStatus, policy, validationErrors, allocation = null) {
+  // 1. MC_OPTIONAL_MAPPING special handling
+  if (policy && policy.rule === ALLOCATION_RULES.MC_OPTIONAL_MAPPING) {
     if (allocationStatus === 'OPTIONAL_NOT_MAPPED') {
       return { eligible: true, reason: null };
     }
     // If mapped, check validity
-    if (validationErrors.length > 0) {
+    if (validationErrors && validationErrors.length > 0) {
       return { eligible: false, reason: 'FACULTY_VALIDATION_ERROR' };
     }
     return { eligible: true, reason: null };
   }
 
-  // Faculty validation errors
-  if (validationErrors.length > 0) {
+  // 2. Faculty validation errors
+  if (validationErrors && validationErrors.length > 0) {
     return { eligible: false, reason: 'FACULTY_VALIDATION_ERROR' };
   }
 
-  // Allocation completeness
-  switch (allocationStatus) {
-    case 'UNALLOCATED':
-      return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
-    case 'INCOMPLETE':
-    case 'PRIMARY_ONLY':
-      return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_INCOMPLETE' };
-    case 'MATHS_BME_MISSING':
-      return { eligible: false, reason: 'MATHS_BME_FACULTY_REQUIRED' };
-    case 'ENGLISH_MISSING':
-      return { eligible: false, reason: 'ENGLISH_FACULTY_REQUIRED' };
-    case 'COMPLETE':
-    case 'COMPLETE_2':
-    case 'COMPLETE_3':
-    case 'MAPPED':
+  const isTcDraft = Boolean(
+    allocation &&
+    allocation.status === 'DRAFT' &&
+    (allocation.assignedBy === 'TC' || allocation.proposedBy === 'TC')
+  );
+
+  const isValidFacultyAssignment = ['COMPLETE', 'COMPLETE_2', 'COMPLETE_3', 'MAPPED'].includes(allocationStatus);
+
+  // 3. TC DRAFT allocation
+  if (isTcDraft) {
+    if (isValidFacultyAssignment) {
       return { eligible: true, reason: null };
-    default:
-      return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
+    }
+    const reason = allocationStatus === 'PRIMARY_ONLY' || allocationStatus === 'INCOMPLETE'
+      ? 'TC_FACULTY_ALLOCATION_INCOMPLETE'
+      : allocationStatus === 'MATHS_BME_MISSING'
+        ? 'MATHS_BME_FACULTY_REQUIRED'
+        : allocationStatus === 'ENGLISH_MISSING'
+          ? 'ENGLISH_FACULTY_REQUIRED'
+          : allocationStatus === 'UNALLOCATED'
+            ? 'TC_FACULTY_ALLOCATION_REQUIRED'
+            : 'TC_FACULTY_ALLOCATION_INCOMPLETE';
+    return { eligible: false, reason };
   }
+
+  // 4. HOD allocation
+  if (allocation && allocationStatus !== 'UNALLOCATED') {
+    if (isValidFacultyAssignment) {
+      return { eligible: true, reason: null };
+    }
+    switch (allocationStatus) {
+      case 'INCOMPLETE':
+      case 'PRIMARY_ONLY':
+        return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_INCOMPLETE' };
+      case 'MATHS_BME_MISSING':
+        return { eligible: false, reason: 'MATHS_BME_FACULTY_REQUIRED' };
+      case 'ENGLISH_MISSING':
+        return { eligible: false, reason: 'ENGLISH_FACULTY_REQUIRED' };
+      default:
+        return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_INCOMPLETE' };
+    }
+  }
+
+  // 5. No allocation / default
+  return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
 }
 
 // ---------------------------------------------------------------------------
@@ -257,17 +292,33 @@ async function getTCTimetableDesignContext(academicContextId) {
     category: { $nin: ['PEC', 'OEC'] },
   }).sort({ courseCode: 1 }).lean();
 
-  // ---- 4. Batch-load HOD Allocations for this context (1 query) ----
-  const allAllocations = await HODFacultyAllocation.find({
-    academicContextId: context._id,
-    status: { $ne: 'REJECTED' },
-  }).lean();
+  // ---- 4. Batch-load Allocations for this context (HOD allocations + TC proposals) ----
+  const [allHodAllocations, allTcProposals] = await Promise.all([
+    HODFacultyAllocation.find({
+      academicContextId: context._id,
+      status: { $ne: 'REJECTED' },
+    }).lean(),
+    TCAllocationProposal.find({
+      academicContextId: context._id,
+      status: { $ne: 'REJECTED' },
+    }).lean(),
+  ]);
 
   // Build allocation lookup by courseCode
+  // Priority: Approved HOD allocation > TC Proposal (operational design input) > Unapproved HOD
   const allocByCourse = new Map();
-  allAllocations.forEach((a) => {
-    allocByCourse.set(a.courseCode, a);
+  allTcProposals.forEach((p) => {
+    allocByCourse.set(p.courseCode, {
+      ...p,
+      assignedBy: p.assignedBy || p.proposedBy || 'TC',
+    });
   });
+  allHodAllocations.forEach((a) => {
+    if (a.status === 'APPROVED' || !allocByCourse.has(a.courseCode)) {
+      allocByCourse.set(a.courseCode, a);
+    }
+  });
+  const allAllocations = Array.from(allocByCourse.values());
 
   // ---- 5. Resolve Allocated Electives (from allocations, not catalog) ----
   const coreCodes = new Set(coreCourses.map((c) => c.courseCode));
@@ -363,7 +414,7 @@ async function getTCTimetableDesignContext(academicContextId) {
     const sessionType = isLab ? 'LAB' : (course.courseType || 'THEORY');
 
     const { eligible, reason } = computeTimetableEligibility(
-      allocationStatus, policy, validationErrors
+      allocationStatus, policy, validationErrors, allocation
     );
 
     // Determine timetable mapping state
