@@ -48,3 +48,13 @@ screenshot*.jpeg
 
 *.patch
 *.bak
+*.tmp
+*.cache
+
+# AI tooling / local agent state
+.claude/
+.vibe-wise/
+
+# Scratch & generated reports
+scratch/
+outputs/

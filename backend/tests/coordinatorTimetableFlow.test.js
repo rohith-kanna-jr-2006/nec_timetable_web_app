@@ -121,6 +121,10 @@ async function runCoordinatorTimetableFlowTests() {
   try {
     await connectDB();
 
+    // Ensure canonical AcademicContexts exist (seed if needed)
+    const { seedAcademicContext } = require('../src/seeds/seedAcademicContext');
+    await seedAcademicContext();
+
     // 0. Prepare test users and tokens
     const hash = await bcrypt.hash('TestPass123!', 10);
     const testUsers = [

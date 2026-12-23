@@ -428,6 +428,18 @@ async function runWholeCseTestSuite() {
     } catch (e) {
       console.error('Phase 12 shared-state restore failed:', e && e.message ? e.message : e);
     }
+    // Clean up any test-created contexts to avoid contaminating later suites
+    try {
+      const testContexts = await AcademicContext.find({ department: 'CSE', year: 'II Year', section: { $in: ['B', 'C'] } }).lean();
+      const testContextIds = testContexts.map(c => c._id);
+      if (testContextIds.length > 0) {
+        await TimetableSession.deleteMany({ academicContextId: { $in: testContextIds } });
+        await TimetableVersion.deleteMany({ academicContextId: { $in: testContextIds } });
+        await HODFacultyAllocation.deleteMany({ academicContextId: { $in: testContextIds } });
+      }
+    } catch (e) {
+      console.error('Test context cleanup failed:', e && e.message ? e.message : e);
+    }
     await disconnectDB();
   }
 }

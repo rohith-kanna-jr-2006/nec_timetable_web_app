@@ -103,6 +103,10 @@ async function runLiveJourney() {
   try {
     await connectDB();
 
+    // Ensure canonical seed state exists
+    const { seedAcademicContext } = require('../src/seeds/seedAcademicContext');
+    await seedAcademicContext();
+
     // ------------------------------------------------------------
     // STEP 1: Authenticate as HOD
     // ------------------------------------------------------------
@@ -237,6 +241,38 @@ async function runLiveJourney() {
     });
     assert(revalRes.body.data.readyForGeneration === true, 'Cohort allocations are 100% complete and ready for generation');
     assert(revalRes.body.data.allocatedCount === 6, 'All 6 Semester V core courses allocated');
+
+    // ------------------------------------------------------------
+    // STEP 5B: Select Semester V Electives (PEC) for III Year B
+    // ------------------------------------------------------------
+    console.log('\n--- STEP 5B: Select Semester V Electives (E1, E2, E3) ---');
+    // III Year requires 3 PEC electives (slots E1, E2, E3). Use authoritative R22 PEC courses.
+    const electiveCourses = [
+      { courseCode: '22CSX42', facultyId: 'FWL-01' }, // UI & UX Design
+      { courseCode: '22CSX21', facultyId: 'FWL-02' }, // Fundamentals of Cryptography & Network Security
+      { courseCode: '22CSX01', facultyId: 'FWL-03' }, // Deep Learning
+    ];
+    for (const { courseCode, facultyId } of electiveCourses) {
+      const electRes = await makeRequest(app, {
+        method: 'PUT',
+        path: `/api/hod-allocations/context/${targetContext._id}/course/${courseCode}`,
+        headers: { Authorization: `Bearer ${hodToken}` },
+        body: {
+          facultyAssignments: [{ facultyId, role: 'THEORY' }],
+        },
+      });
+      assert(electRes.statusCode === 200, `PUT elective allocation for ${courseCode} returns HTTP 200`);
+      assert(electRes.body.success === true, `Elective allocation for ${courseCode} returns success: true`);
+    }
+
+    const electiveValRes = await makeRequest(app, {
+      method: 'GET',
+      path: `/api/hod-allocations/validate/${targetContext._id}`,
+      headers: { Authorization: `Bearer ${hodToken}` },
+    });
+    assert(electiveValRes.body.data.readyForGeneration === true, 'Cohort with electives ready for generation');
+    // Validation endpoint reports core courses only; elective completeness tracked separately
+    assert(electiveValRes.body.data.allocatedCount === 6, 'All 6 Semester V core courses allocated');
 
     // ------------------------------------------------------------
     // STEP 6: Authenticate as Academic Coordinator

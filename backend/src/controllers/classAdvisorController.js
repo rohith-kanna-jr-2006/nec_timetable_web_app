@@ -55,7 +55,7 @@ async function deactivateAdvisor(req, res, next) {
     const assignment = await ClassAdvisorAssignment.findByIdAndUpdate(
       req.params.id,
       { status: 'INACTIVE' },
-      { new: true }
+      { new: true, runValidators: true }
     );
 
     if (!assignment) {

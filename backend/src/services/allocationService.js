@@ -49,7 +49,8 @@ async function assignClassAdvisor({ academicContextId, facultyId, assignedBy }) 
   // so an old year's advisor record survives a reassignment in a later year.
   await ClassAdvisorAssignment.updateMany(
     { academicContextId: context._id, status: 'ACTIVE' },
-    { status: 'INACTIVE' }
+    { status: 'INACTIVE' },
+    { runValidators: true }
   );
 
   let newAssignment;

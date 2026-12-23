@@ -60,7 +60,7 @@ async function updateAbsenceStatus(req, res, next) {
         status,
         approvedBy: req.user ? req.user.name || req.user.email : 'HOD',
       },
-      { new: true }
+      { new: true, runValidators: true }
     );
 
     if (!absence) {
