@@ -25,6 +25,7 @@ const {
   crossesBreak,
   isMorningBlock,
   isAfternoonBlock,
+  isAfternoonLabBlock,
   getValidLabBlocksForDay,
 } = require('./timetableGrid');
 const { rankCandidates } = require('./candidateScorer');
@@ -235,11 +236,12 @@ function isTheoryPlacementValid(
 
 /**
  * 4. Validates whether placing a LABORATORY block (periods array) is valid:
- * - Exactly 4 continuous periods
- * - Does not cross lunch break
- * - All 4 periods available for class
- * - Faculty available for ALL 4 lab periods (no conflict in any class)
- * - Multi-lab rule: if multiple labs, at least one must be afternoon
+ * - Exactly required duration continuous periods (2, 3, or 4 from course requirement)
+ * - Must be consecutive
+ * - LAB blocks MAY span P4-P7 (lunch crossing permitted per NEC rules)
+ * - All periods available for class
+ * - Faculty available for ALL periods (no conflict in any class)
+ * - Multi-lab rule: if multiple labs, at least one must be afternoon LAB
  */
 function isLabPlacementValid(
   day,
@@ -254,8 +256,9 @@ function isLabPlacementValid(
 ) {
   const allPeriods = gridConfig.periods || DEFAULT_PERIODS;
 
-  // 1. Must occupy exactly 4 periods
-  if (!Array.isArray(periods) || periods.length !== 4) {
+  // 1. Must occupy exactly the required duration (not hardcoded 4)
+  const requiredDuration = options.labDuration || 4; // From variable.duration / labBlockSize
+  if (!Array.isArray(periods) || periods.length !== requiredDuration) {
     return false;
   }
 
@@ -264,36 +267,34 @@ function isLabPlacementValid(
     return false;
   }
 
-  // 3. Must not cross lunch break
-  if (crossesBreak(periods)) {
-    return false;
-  }
+  // 3. NEC Rule: LAB blocks MAY span P4-P7 (lunch crossing permitted)
+  // crossesBreak() is NOT applied as a hard constraint for LABs
+  // Only validate session classification for multi-lab heuristic
 
-  // 4. Must be strictly morning or strictly afternoon
-  const isMorning = isMorningBlock(periods);
-  const isAfternoon = isAfternoonBlock(periods);
-  if (!isMorning && !isAfternoon) {
-    return false;
-  }
+  // 4. Determine session (for multi-lab heuristic)
+  // For LAB scheduling, use isAfternoonLabBlock which correctly classifies P4-P7, P4-P6, P3-P6 as afternoon
+  const isAfternoonLab = isAfternoonLabBlock(periods);
+  const effectiveSession = isAfternoonLab ? 'AFTERNOON' : 'MORNING';
 
   // 5. Multi-lab rule check
   const totalLabs = options.totalLabsCount || 1;
   const scheduledLabs = options.scheduledLabs || [];
   if (totalLabs > 1) {
-    const afternoonCount = scheduledLabs.filter((l) => l.session === 'AFTERNOON').length;
+    // Use isAfternoonLabBlock for correct LAB afternoon classification
+    const afternoonCount = scheduledLabs.filter((l) => isAfternoonLabBlock(l.periods)).length;
     const remainingLabs = totalLabs - scheduledLabs.length;
     // If this is the last lab to schedule and none are afternoon yet, this MUST be afternoon!
-    if (afternoonCount === 0 && remainingLabs === 1 && !isAfternoon) {
+    if (afternoonCount === 0 && remainingLabs === 1 && !isAfternoonLab) {
       return false;
     }
   }
 
-  // 6. Class availability for ALL 4 periods
+  // 6. Class availability for ALL periods
   if (!isClassPeriodAvailable(day, periods, classOccupancy)) {
     return false;
   }
 
-  // 7. Faculty availability for ALL 4 periods (checks every assigned faculty)
+  // 7. Faculty availability for ALL periods (checks every assigned faculty)
   if (!isFacultyAvailable(facultyIds, day, periods, globalFacultyOccupancy, facultyUnavailableSet)) {
     return false;
   }
@@ -329,10 +330,11 @@ function generateLabSchedule(labVariables, state, context) {
         ? currentLab.facultyAssignments.map((f) => f.facultyId)
         : [currentLab.facultyId].filter(Boolean);
 
-    // Find all valid 4-period candidate blocks across days
+    // Find all valid candidate blocks across days (duration from currentLab.duration / labBlockSize)
     const candidates = [];
+    const labDuration = currentLab.duration || 4; // From variable.duration (course's labBlockSize)
     for (const day of days) {
-      const validBlocks = getValidLabBlocksForDay(day, currentLab.duration || 4, periods);
+      const validBlocks = getValidLabBlocksForDay(day, labDuration, periods);
 
       for (const block of validBlocks) {
         if (
@@ -345,14 +347,14 @@ function generateLabSchedule(labVariables, state, context) {
             globalFacultyOccupancy,
             facultyUnavailableSet,
             gridConfig,
-            { totalLabsCount, scheduledLabs }
+            { totalLabsCount, scheduledLabs, labDuration }
           )
         ) {
           candidates.push({
             day,
             periods: block.periods,
             session: block.session,
-            duration: 4,
+            duration: labDuration,
             isLab: true,
             courseCode: currentLab.courseCode,
             courseName: currentLab.courseName,
@@ -371,16 +373,18 @@ function generateLabSchedule(labVariables, state, context) {
 
     // Score and rank candidates:
     // If single lab: morning preferred (+100)
-    // If multiple labs: afternoon prioritized if none yet (+120)
-    const afternoonCount = scheduledLabs.filter((l) => l.session === 'AFTERNOON').length;
+    // If multiple labs: afternoon LAB prioritized if none yet (+120)
+    // Use isAfternoonLabBlock for correct LAB afternoon classification
+    const afternoonCount = scheduledLabs.filter((l) => isAfternoonLabBlock(l.periods)).length;
     const scoredCandidates = candidates.map((cand) => {
       let score = 0;
+      const isAfternoon = isAfternoonLabBlock(cand.periods);
       if (totalLabsCount === 1) {
-        if (cand.session === 'MORNING') score += 100;
+        if (!isAfternoon) score += 100;
         else score += 10;
       } else {
-        if (afternoonCount === 0 && cand.session === 'AFTERNOON') score += 120;
-        else if (afternoonCount > 0 && cand.session === 'MORNING') score += 80;
+        if (afternoonCount === 0 && isAfternoon) score += 120;
+        else if (afternoonCount > 0 && !isAfternoon) score += 80;
         else score += 50;
       }
       // Add seeded random jitter for variety among valid slots
@@ -746,7 +750,7 @@ function validateTimetable(sessions, options = {}) {
     }
   }
 
-  // 6. Laboratory 4-Period Continuity & Break Crossing
+  // 6. Laboratory Duration Continuity & Break Crossing (NEC Rule: LAB may cross lunch)
   const labSessionsByCourseDay = new Map();
   sessions.filter((s) => s.sessionType === 'LAB').forEach((s) => {
     const key = `${s.courseCode}_${s.day}`;
@@ -758,15 +762,21 @@ function validateTimetable(sessions, options = {}) {
   for (const [key, labList] of labSessionsByCourseDay.entries()) {
     labList.sort((a, b) => periods.indexOf(a.period) - periods.indexOf(b.period));
     const blockPeriods = labList.map((s) => s.period);
+    const courseCode = labList[0].courseCode;
 
-    // Exactly 4 periods
-    if (blockPeriods.length !== 4) {
+    // Get required duration from resolvedRequirements (data-driven, not hardcoded 4)
+    const req = resolvedRequirements.find(r => r.courseCode === courseCode && r.isLab);
+    const requiredDuration = req ? (req.labBlockSize || req.totalPeriod || 4) : 4;
+
+    // Exactly requiredDuration periods
+    if (blockPeriods.length !== requiredDuration) {
       errors.push({
-        code: 'LAB_NOT_FOUR_PERIODS',
-        courseCode: labList[0].courseCode,
+        code: 'LAB_PERIOD_COUNT_MISMATCH',
+        courseCode,
         day: labList[0].day,
         periods: blockPeriods,
-        message: `Laboratory block for '${key}' must occupy exactly 4 continuous periods (found ${blockPeriods.length}).`,
+        requiredDuration,
+        message: `Laboratory block for '${key}' must occupy exactly ${requiredDuration} continuous periods (found ${blockPeriods.length}).`,
       });
     }
 
@@ -774,36 +784,30 @@ function validateTimetable(sessions, options = {}) {
     if (!arePeriodsConsecutive(blockPeriods, periods)) {
       errors.push({
         code: 'LAB_NOT_CONSECUTIVE',
-        courseCode: labList[0].courseCode,
+        courseCode,
         day: labList[0].day,
         periods: blockPeriods,
         message: `Laboratory block for '${key}' is non-continuous (${blockPeriods.join(', ')}).`,
       });
     }
 
-    // Break crossing
-    if (crossesBreak(blockPeriods)) {
-      errors.push({
-        code: 'LAB_CROSSES_BREAK',
-        courseCode: labList[0].courseCode,
-        day: labList[0].day,
-        periods: blockPeriods,
-        message: `Laboratory block for '${key}' crosses major lunch interval (${blockPeriods.join(', ')}).`,
-      });
-    }
+    // NEC Rule: LAB blocks MAY span P4-P7 (lunch crossing permitted)
+    // crossesBreak() is NOT applied as a hard constraint for LABs
+    // No LAB_CROSSES_BREAK error generated
 
     distinctLabBlocks.push({
-      courseCode: labList[0].courseCode,
+      courseCode,
       day: labList[0].day,
       periods: blockPeriods,
-      isAfternoon: isAfternoonBlock(blockPeriods),
+      isAfternoon: isAfternoonLabBlock(blockPeriods),
     });
   }
 
-  // 7. Multi-lab Afternoon Rule: if labs > 1, at least one lab must be afternoon
+  // 7. Multi-lab Afternoon Rule: if labs > 1, at least one lab must be afternoon LAB
   const labReqCount = resolvedRequirements.filter((r) => r.isLab).length || distinctLabBlocks.length;
   if (labReqCount > 1) {
-    const hasAfternoon = distinctLabBlocks.some((b) => b.isAfternoon);
+    // Use isAfternoonLabBlock for correct LAB afternoon classification
+    const hasAfternoon = distinctLabBlocks.some((b) => isAfternoonLabBlock(b.periods));
     if (!hasAfternoon) {
       errors.push({
         code: 'MULTI_LAB_AFTERNOON_REQUIRED',

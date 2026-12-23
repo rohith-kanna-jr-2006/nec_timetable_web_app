@@ -6,8 +6,8 @@
  * - Zero class double-booking
  * - Zero global faculty double-booking
  * - Faculty availability status compliance
- * - Unbroken 4-period continuous lab blocks
- * - No lab block crossing lunch break
+ * - Unbroken continuous lab blocks (duration from course requirement: 2, 3, or 4 periods)
+ * - LAB blocks MAY span P4-P7 (lunch crossing permitted per NEC rules)
  * - Multi-lab rule (at least one lab in afternoon if labs > 1)
  * - Theory max consecutive limit (< 3 same-subject periods)
  */
@@ -16,6 +16,7 @@ const {
   getValidLabBlocksForDay,
   isMorningBlock,
   isAfternoonBlock,
+  isAfternoonLabBlock,
   MORNING_PERIODS,
   AFTERNOON_PERIODS,
 } = require('./timetableGrid');
@@ -95,6 +96,8 @@ function getCourseCountOnDay(day, courseCode, classOccupancy, allPeriods) {
 
 /**
  * Generates valid candidate blocks for a LABORATORY variable.
+ * Duration comes from variable.duration (course's required labBlockSize: 2, 3, or 4 periods).
+ * NEC Rule: LAB blocks MAY span P4-P7 (lunch crossing permitted).
  */
 function generateLabCandidates(variable, state, context) {
   const { gridConfig, totalLabsCount } = context;
@@ -102,10 +105,11 @@ function generateLabCandidates(variable, state, context) {
   const { classOccupancy, globalFacultyOccupancy, facultyUnavailableSet, scheduledLabs } = state;
 
   const candidates = [];
-  const duration = variable.duration || 4;
+  const duration = variable.duration || 4; // From labBlockSize in resolvedRequirements
 
-  // Check how many labs have already been scheduled in the afternoon
-  const afternoonLabsScheduled = scheduledLabs.filter((lab) => lab.session === 'AFTERNOON').length;
+  // Check how many labs have already been scheduled as AFTERNOON LABs
+  // Use isAfternoonLabBlock for correct LAB afternoon classification
+  const afternoonLabsScheduled = scheduledLabs.filter((lab) => isAfternoonLabBlock(lab.periods)).length;
   const remainingLabsCount = totalLabsCount - scheduledLabs.length;
   const mustBeAfternoon = totalLabsCount > 1 && afternoonLabsScheduled === 0 && remainingLabsCount === 1;
 
@@ -115,11 +119,13 @@ function generateLabCandidates(variable, state, context) {
       : [variable.facultyId].filter(Boolean);
 
   for (const day of days) {
+    // getValidLabBlocksForDay now accepts variable blockSize and allows lunch-crossing blocks
     const validBlocks = getValidLabBlocksForDay(day, duration, periods);
 
     for (const block of validBlocks) {
       // Multi-lab rule enforcement: if this is the last lab and no afternoon lab yet, MUST be afternoon!
-      if (mustBeAfternoon && block.session !== 'AFTERNOON') {
+      // Use isAfternoonLabBlock for correct LAB afternoon classification (includes P4-P7, P4-P6, P3-P6)
+      if (mustBeAfternoon && !isAfternoonLabBlock(block.periods)) {
         continue;
       }
 

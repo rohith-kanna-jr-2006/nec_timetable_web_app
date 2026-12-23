@@ -24,6 +24,10 @@ const {
   getValidLabBlocksForDay,
 } = require('../src/services/timetable/timetableGrid');
 
+// New 7-period grid for NEC
+const NEC_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI'];
+const NEC_PERIODS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7'];
+
 const {
   isFacultyAvailable,
   isClassPeriodAvailable,
@@ -154,36 +158,60 @@ async function runAllTests() {
   );
 
   // -------------------------------------------------------------------------
-  // TEST SUITE 2: LAB CONSTRAINTS (4-PERIOD BLOCKS & SESSIONS)
+  // TEST SUITE 2: LAB CONSTRAINTS (VARIABLE DURATION BLOCKS & NEC RULES)
   // -------------------------------------------------------------------------
-  console.log('\n--- 3. Lab 4-Period Block Continuity & Break Protection ---');
-  assert(arePeriodsConsecutive(['P1', 'P2', 'P3', 'P4'], DEFAULT_PERIODS) === true, 'P1-P4 is strictly consecutive');
-  assert(arePeriodsConsecutive(['P5', 'P6', 'P7', 'P8'], DEFAULT_PERIODS) === true, 'P5-P8 is strictly consecutive');
-  assert(arePeriodsConsecutive(['P1', 'P2', 'P4', 'P5'], DEFAULT_PERIODS) === false, 'P1, P2, P4, P5 is non-consecutive');
+  console.log('\n--- 3. Lab Variable Duration Block Continuity & NEC Break Rules ---');
 
-  // Crossing lunch break between P4 and P5
+  // Test 7-period grid (NEC)
+  console.log('  Testing NEC 7-period grid (P1-P7):');
+  assert(arePeriodsConsecutive(['P1', 'P2', 'P3', 'P4'], NEC_PERIODS) === true, 'P1-P4 is strictly consecutive');
+  assert(arePeriodsConsecutive(['P5', 'P6', 'P7'], NEC_PERIODS) === true, 'P5-P7 is strictly consecutive (3-period)');
+  assert(arePeriodsConsecutive(['P4', 'P5', 'P6', 'P7'], NEC_PERIODS) === true, 'P4-P7 is strictly consecutive (4-period LAB spanning lunch)');
+  assert(arePeriodsConsecutive(['P1', 'P2', 'P4', 'P5'], NEC_PERIODS) === false, 'P1, P2, P4, P5 is non-consecutive');
+
+  // Crossing lunch break between P4 and P5 (for THEORY validation - still used)
   assert(crossesBreak(['P3', 'P4', 'P5', 'P6']) === true, 'P3-P6 is identified as crossing lunch break');
   assert(crossesBreak(['P1', 'P2', 'P3', 'P4']) === false, 'P1-P4 morning block does not cross lunch break');
-  assert(crossesBreak(['P5', 'P6', 'P7', 'P8']) === false, 'P5-P8 afternoon block does not cross lunch break');
+  assert(crossesBreak(['P5', 'P6', 'P7']) === false, 'P5-P7 afternoon block does not cross lunch break');
+  assert(crossesBreak(['P4', 'P5', 'P6', 'P7']) === true, 'P4-P7 crosses lunch break (detected for THEORY, but ALLOWED for LAB per NEC)');
 
-  // Valid lab blocks for a day
-  const validBlocks = getValidLabBlocksForDay('MON', 4, DEFAULT_PERIODS);
-  assert(validBlocks.length === 2, `Generates exactly 2 valid 4-period lab blocks per day (found ${validBlocks.length})`);
-  assert(validBlocks.some((b) => b.session === 'MORNING'), 'Contains 1 complete morning lab block');
-  assert(validBlocks.some((b) => b.session === 'AFTERNOON'), 'Contains 1 complete afternoon lab block');
+  // Valid lab blocks for a day - 4-period LAB (can use P4-P7!)
+  const validBlocks4 = getValidLabBlocksForDay('MON', 4, NEC_PERIODS);
+  console.log(`    4-period LAB valid blocks: ${validBlocks4.map(b => b.periods.join('-')).join(', ')}`);
+  // On 7-period grid (P1-P7): P1-P4, P2-P5, P3-P6, P4-P7 = 4 valid contiguous 4-period blocks
+  assert(validBlocks4.length === 4, `Generates 4 valid 4-period lab blocks per day with NEC grid (found ${validBlocks4.length})`);
+  assert(validBlocks4.some((b) => b.periods.join(',') === 'P1,P2,P3,P4' && b.session === 'MORNING'), 'Contains morning P1-P4 block');
+  assert(validBlocks4.some((b) => b.periods.join(',') === 'P4,P5,P6,P7' && b.session === 'AFTERNOON'), 'Contains P4-P7 block (lunch-crossing, treated as afternoon)');
+
+  // Valid lab blocks for a day - 3-period LAB
+  const validBlocks3 = getValidLabBlocksForDay('MON', 3, NEC_PERIODS);
+  console.log(`    3-period LAB valid blocks: ${validBlocks3.map(b => b.periods.join('-')).join(', ')}`);
+  assert(validBlocks3.length === 5, `Generates 5 valid 3-period lab blocks per day (found ${validBlocks3.length})`);
+  assert(validBlocks3.some((b) => b.periods.join(',') === 'P1,P2,P3' && b.session === 'MORNING'), 'Contains P1-P3 morning block');
+  assert(validBlocks3.some((b) => b.periods.join(',') === 'P5,P6,P7' && b.session === 'AFTERNOON'), 'Contains P5-P7 afternoon block');
+  assert(validBlocks3.some((b) => b.periods.join(',') === 'P4,P5,P6' && b.session === 'AFTERNOON'), 'Contains P4-P6 block (treated as afternoon)');
+
+  // Valid lab blocks for a day - 2-period LAB
+  const validBlocks2 = getValidLabBlocksForDay('MON', 2, NEC_PERIODS);
+  console.log(`    2-period LAB valid blocks: ${validBlocks2.map(b => b.periods.join('-')).join(', ')}`);
+  assert(validBlocks2.length === 6, `Generates 6 valid 2-period lab blocks per day (found ${validBlocks2.length})`);
+  assert(validBlocks2.some((b) => b.periods.join(',') === 'P1,P2' && b.session === 'MORNING'), 'Contains P1-P2 morning block');
+  assert(validBlocks2.some((b) => b.periods.join(',') === 'P6,P7' && b.session === 'AFTERNOON'), 'Contains P6-P7 afternoon block');
+  assert(validBlocks2.some((b) => b.periods.join(',') === 'P4,P5' && b.session === 'AFTERNOON'), 'Contains P4-P5 block (treated as afternoon)');
 
   // -------------------------------------------------------------------------
-  // TEST SUITE 3: MULTI-LAB & SINGLE-LAB RULES
+  // TEST SUITE 3: MULTI-LAB & SINGLE-LAB RULES (NEC 7-period grid)
   // -------------------------------------------------------------------------
-  console.log('\n--- 4. Multi-Lab Afternoon Rule ---');
+  console.log('\n--- 4. Multi-Lab Afternoon Rule (NEC 7-period) ---');
   // If lab count > 1, at least ONE lab must be a complete afternoon block
+  // Using NEC 7-period grid: P1-P4 morning, P5-P7 afternoon
   const multiLabInvalid = [
-    // Lab 1 morning
+    // Lab 1 morning (P1-P4)
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P1', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P2', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P3', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P4', sessionType: 'LAB' },
-    // Lab 2 also morning!
+    // Lab 2 also morning (P1-P4) - INVALID: no afternoon lab
     { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P1', sessionType: 'LAB' },
     { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P2', sessionType: 'LAB' },
     { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P3', sessionType: 'LAB' },
@@ -192,37 +220,38 @@ async function runAllTests() {
 
   const valMultiLab = validateTimetable(multiLabInvalid, {
     resolvedRequirements: [
-      { courseCode: '22CSP09', totalPeriod: 4, isLab: true },
-      { courseCode: '22CSP10', totalPeriod: 4, isLab: true },
+      { courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 },
+      { courseCode: '22CSP10', totalPeriod: 4, isLab: true, labBlockSize: 4 },
     ],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
   assert(!valMultiLab.isValid, 'Multi-lab with 0 afternoon labs is rejected by validator');
   assert(valMultiLab.errors.some((e) => e.code === 'MULTI_LAB_AFTERNOON_REQUIRED'), 'Error code MULTI_LAB_AFTERNOON_REQUIRED');
 
-  // Multi-lab valid (one morning, one afternoon)
+  // Multi-lab valid (one morning P1-P4, one afternoon P5-P7 + P4-P7 is allowed as afternoon)
+  // P4-P7 spans lunch but is treated as afternoon for heuristic
   const multiLabValid = [
     // Lab 1 morning
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P1', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P2', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P3', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P4', sessionType: 'LAB' },
-    // Lab 2 afternoon
+    // Lab 2 afternoon (P5-P7 + P4 = 4 periods, or use P4-P7 spanning lunch)
+    { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P4', sessionType: 'LAB' },
     { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P5', sessionType: 'LAB' },
     { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P6', sessionType: 'LAB' },
     { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P7', sessionType: 'LAB' },
-    { courseCode: '22CSP10', facultyId: 'FWL-03', day: 'THU', period: 'P8', sessionType: 'LAB' },
   ];
   const valMultiLabValid = validateTimetable(multiLabValid, {
     resolvedRequirements: [
-      { courseCode: '22CSP09', totalPeriod: 4, isLab: true },
-      { courseCode: '22CSP10', totalPeriod: 4, isLab: true },
+      { courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 },
+      { courseCode: '22CSP10', totalPeriod: 4, isLab: true, labBlockSize: 4 },
     ],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
-  assert(valMultiLabValid.isValid, 'Multi-lab with 1 morning and 1 afternoon lab passes validation');
+  assert(valMultiLabValid.isValid, 'Multi-lab with 1 morning and 1 afternoon (P4-P7) lab passes validation');
 
-  console.log('\n--- 5. Single-Lab Morning Preference & Afternoon Fallback ---');
+  console.log('\n--- 5. Single-Lab Morning Preference & Afternoon Fallback (NEC 7-period) ---');
   // Helper isLabPlacementValid allows morning for single lab
   const labValidMorning = isLabPlacementValid(
     'MON',
@@ -232,30 +261,60 @@ async function runAllTests() {
     new Map(),
     new Map(),
     new Set(),
-    { periods: DEFAULT_PERIODS },
-    { totalLabsCount: 1 }
+    { periods: NEC_PERIODS },
+    { totalLabsCount: 1, labDuration: 4 }
   );
-  assert(labValidMorning === true, 'Single lab: morning block is valid');
+  assert(labValidMorning === true, 'Single lab: 4-period morning block (P1-P4) is valid');
 
-  // Single lab: afternoon is valid when morning is unavailable
+  // Single lab: afternoon fallback when pure morning (P1-P4) is unavailable.
+  // NEC 7-period grid invariant: every valid 4-period LAB block (P1-P4, P2-P5, P3-P6, P4-P7)
+  // includes P4. Blocking P4 would disable ALL 4-period blocks, not just P1-P4.
+  // To disable P1-P4 while keeping P4-P7 feasible as an afternoon fallback, block P1-P3 only.
   const morningBlockedClassOcc = new Map([
     ['MON_P1', { courseCode: 'OCCUPIED' }],
     ['MON_P2', { courseCode: 'OCCUPIED' }],
     ['MON_P3', { courseCode: 'OCCUPIED' }],
-    ['MON_P4', { courseCode: 'OCCUPIED' }],
   ]);
   const labValidAfternoonFallback = isLabPlacementValid(
     'MON',
-    ['P5', 'P6', 'P7', 'P8'],
+    ['P4', 'P5', 'P6', 'P7'], // P4-P7 spanning lunch (allowed for LAB per NEC rule)
     '22CSP09',
     'FWL-14',
     morningBlockedClassOcc,
     new Map(),
     new Set(),
-    { periods: DEFAULT_PERIODS },
-    { totalLabsCount: 1 }
+    { periods: NEC_PERIODS },
+    { totalLabsCount: 1, labDuration: 4 }
   );
-  assert(labValidAfternoonFallback === true, 'Single lab: afternoon block is valid as fallback when morning occupied');
+  assert(labValidAfternoonFallback === true, 'Single lab: 4-period afternoon block (P4-P7 spanning lunch) is valid as fallback when P1-P3 blocked');
+
+  // Single lab: 3-period lab
+  const labValid3Period = isLabPlacementValid(
+    'MON',
+    ['P5', 'P6', 'P7'],
+    '22CSP09',
+    'FWL-14',
+    new Map(),
+    new Map(),
+    new Set(),
+    { periods: NEC_PERIODS },
+    { totalLabsCount: 1, labDuration: 3 }
+  );
+  assert(labValid3Period === true, 'Single lab: 3-period afternoon block (P5-P7) is valid');
+
+  // Single lab: 2-period lab
+  const labValid2Period = isLabPlacementValid(
+    'MON',
+    ['P1', 'P2'],
+    '22CSP09',
+    'FWL-14',
+    new Map(),
+    new Map(),
+    new Set(),
+    { periods: NEC_PERIODS },
+    { totalLabsCount: 1, labDuration: 2 }
+  );
+  assert(labValid2Period === true, 'Single lab: 2-period morning block (P1-P2) is valid');
 
   // -------------------------------------------------------------------------
   // TEST SUITE 4: FACULTY CONFLICT PREVENTION (CRITICAL REQUIREMENT 3)
@@ -319,9 +378,9 @@ async function runAllTests() {
   );
 
   // -------------------------------------------------------------------------
-  // TEST SUITE 5: VALIDATOR ENFORCEMENT OF ALL RULES
+  // TEST SUITE 5: VALIDATOR ENFORCEMENT OF ALL RULES (NEC 7-period)
   // -------------------------------------------------------------------------
-  console.log('\n--- 8. Validator Rejects Faulty Schedules ---');
+  console.log('\n--- 8. Validator Rejects Faulty Schedules (NEC 7-period) ---');
   // A. Reject 3+ consecutive theory
   const threeConsecutiveTheory = [
     { courseCode: '22CSC14', facultyId: 'FWL-04', day: 'MON', period: 'P1', sessionType: 'THEORY' },
@@ -330,12 +389,12 @@ async function runAllTests() {
   ];
   const val3Consec = validateTimetable(threeConsecutiveTheory, {
     resolvedRequirements: [{ courseCode: '22CSC14', totalPeriod: 3, isLab: false }],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
   assert(!val3Consec.isValid, 'Validator rejects 3 consecutive theory periods');
   assert(val3Consec.errors.some((e) => e.code === 'THEORY_CONSECUTIVE_VIOLATION'), 'Error code THEORY_CONSECUTIVE_VIOLATION');
 
-  // B. Reject theory filling entire session
+  // B. Reject theory filling entire session (morning P1-P4)
   const fillSessionTheory = [
     { courseCode: '22CSC14', facultyId: 'FWL-04', day: 'MON', period: 'P1', sessionType: 'THEORY' },
     { courseCode: '22CSC14', facultyId: 'FWL-04', day: 'MON', period: 'P2', sessionType: 'THEORY' },
@@ -344,23 +403,22 @@ async function runAllTests() {
   ];
   const valFillSession = validateTimetable(fillSessionTheory, {
     resolvedRequirements: [{ courseCode: '22CSC14', totalPeriod: 4, isLab: false }],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
   assert(!valFillSession.isValid, 'Validator rejects theory course filling entire morning session');
   assert(valFillSession.errors.some((e) => e.code === 'THEORY_FILLS_ENTIRE_SESSION'), 'Error code THEORY_FILLS_ENTIRE_SESSION');
 
-  // C. Reject lab not 4 periods (e.g. 3 periods)
-  const threePeriodLab = [
+  // C. Reject lab with wrong period count (2-period lab but needs 4)
+  const wrongPeriodLab = [
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P1', sessionType: 'LAB' },
     { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P2', sessionType: 'LAB' },
-    { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P3', sessionType: 'LAB' },
   ];
-  const val3Lab = validateTimetable(threePeriodLab, {
-    resolvedRequirements: [{ courseCode: '22CSP09', totalPeriod: 3, isLab: true }],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+  const valWrongLab = validateTimetable(wrongPeriodLab, {
+    resolvedRequirements: [{ courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 }],
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
-  assert(!val3Lab.isValid, 'Validator rejects 3-period lab (must be exactly 4 periods)');
-  assert(val3Lab.errors.some((e) => e.code === 'LAB_NOT_FOUR_PERIODS'), 'Error code LAB_NOT_FOUR_PERIODS');
+  assert(!valWrongLab.isValid, 'Validator rejects 2-period lab when 4 periods required');
+  assert(valWrongLab.errors.some((e) => e.code === 'LAB_PERIOD_COUNT_MISMATCH'), 'Error code LAB_PERIOD_COUNT_MISMATCH');
 
   // D. Reject external faculty conflict
   const extConflictSchedule = [
@@ -368,7 +426,7 @@ async function runAllTests() {
   ];
   const valExtConflict = validateTimetable(extConflictSchedule, {
     resolvedRequirements: [{ courseCode: '22CSC14', totalPeriod: 1, isLab: false }],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
     existingGlobalOccupancy: new Map([['FWL-04_MON_P1', { academicContextId: 'CLASS_OTHER' }]]),
   });
   assert(!valExtConflict.isValid, 'Validator rejects timetable when faculty is occupied in external class');
@@ -384,10 +442,35 @@ async function runAllTests() {
       { courseCode: '22CSC14', totalPeriod: 1, isLab: false },
       { courseCode: '22CSC15', totalPeriod: 1, isLab: false },
     ],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
   assert(!valClassConflict.isValid, 'Validator rejects timetable when class has two subjects in one period');
   assert(valClassConflict.errors.some((e) => e.code === 'CLASS_TIME_CONFLICT'), 'Error code CLASS_TIME_CONFLICT');
+
+  // F. Validate that 3-period LAB is accepted when required
+  const threePeriodLabValid = [
+    { courseCode: '22CSL01', facultyId: 'FWL-14', day: 'MON', period: 'P5', sessionType: 'LAB' },
+    { courseCode: '22CSL01', facultyId: 'FWL-14', day: 'MON', period: 'P6', sessionType: 'LAB' },
+    { courseCode: '22CSL01', facultyId: 'FWL-14', day: 'MON', period: 'P7', sessionType: 'LAB' },
+  ];
+  const val3LabValid = validateTimetable(threePeriodLabValid, {
+    resolvedRequirements: [{ courseCode: '22CSL01', totalPeriod: 3, isLab: true, labBlockSize: 3 }],
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
+  });
+  assert(val3LabValid.isValid, 'Validator accepts 3-period lab when 3 periods required (P5-P7)');
+
+  // G. Validate that 4-period LAB spanning P4-P7 is accepted (NEC rule)
+  const fourPeriodLabP4P7 = [
+    { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P4', sessionType: 'LAB' },
+    { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P5', sessionType: 'LAB' },
+    { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P6', sessionType: 'LAB' },
+    { courseCode: '22CSP09', facultyId: 'FWL-14', day: 'MON', period: 'P7', sessionType: 'LAB' },
+  ];
+  const val4LabP4P7 = validateTimetable(fourPeriodLabP4P7, {
+    resolvedRequirements: [{ courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 }],
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
+  });
+  assert(val4LabP4P7.isValid, 'Validator accepts 4-period lab spanning P4-P7 (lunch crossing allowed for LAB per NEC)');
 
   // -------------------------------------------------------------------------
   // TEST SUITE 6: SINGLE SOURCE OF TRUTH -> TWO VIEWS
@@ -465,9 +548,9 @@ async function runAllTests() {
   assert(facTimetableManchula[0].period === 'P1' && facTimetableManchula[1].period === 'P2', 'Periods are MON P1 and MON P2');
 
   // -------------------------------------------------------------------------
-  // TEST SUITE 7: REGENERATION & CONSTRAINT-BASED RANDOMIZATION
+  // TEST SUITE 7: REGENERATION & CONSTRAINT-BASED RANDOMIZATION (NEC 7-period)
   // -------------------------------------------------------------------------
-  console.log('\n--- 10. Constraint-Based Randomization & Regeneration ---');
+  console.log('\n--- 10. Constraint-Based Randomization & Regeneration (NEC 7-period) ---');
   const rngSeed1 = new SeededRandom(12345);
   const rngSeed2 = new SeededRandom(67890);
   assert(rngSeed1.next() !== rngSeed2.next(), 'Different seeds produce different random sequences');
@@ -492,7 +575,7 @@ async function runAllTests() {
       assignments: new Map(),
     };
     const context = {
-      gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+      gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
       totalLabsCount: 1,
       rng: new SeededRandom(seed),
       hodAllocationsMap: new Map(),
@@ -527,31 +610,31 @@ async function runAllTests() {
   // Validate run 1 schedule against all rules
   const valRun1 = validateTimetable(run1.generated, {
     resolvedRequirements: [
-      { courseCode: '22CSP09', totalPeriod: 4, isLab: true },
+      { courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 },
       { courseCode: '22CSC14', totalPeriod: 2, isLab: false },
       { courseCode: '22CSC15', totalPeriod: 1, isLab: false },
       { courseCode: '22CSC16', totalPeriod: 1, isLab: false },
     ],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
-  assert(valRun1.isValid, 'Generated schedule passes independent 10-point hard validation pass');
+  assert(valRun1.isValid, 'Generated schedule passes independent hard validation pass');
 
   // Both runs satisfy all constraints
   const valRun2 = validateTimetable(run2.generated, {
     resolvedRequirements: [
-      { courseCode: '22CSP09', totalPeriod: 4, isLab: true },
+      { courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 },
       { courseCode: '22CSC14', totalPeriod: 2, isLab: false },
       { courseCode: '22CSC15', totalPeriod: 1, isLab: false },
       { courseCode: '22CSC16', totalPeriod: 1, isLab: false },
     ],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
   });
   assert(valRun2.isValid, 'Run 2 schedule also passes validation');
 
   // -------------------------------------------------------------------------
-  // TEST SUITE 8: MULTIPLE CLASSES SHARING SAME FACULTY (CLASS A & CLASS B)
+  // TEST SUITE 8: MULTIPLE CLASSES SHARING SAME FACULTY (CLASS A & CLASS B) - NEC 7-period
   // -------------------------------------------------------------------------
-  console.log('\n--- 11. Multi-Class Timetable Generation Sharing Same Faculty ---');
+  console.log('\n--- 11. Multi-Class Timetable Generation Sharing Same Faculty (NEC 7-period) ---');
   // Shared Faculty: Dr. A. Manchula (FWL-04) teaches 3 periods of Theory in Class A AND 3 periods of Theory in Class B
   // Shared Faculty: Ms. D. Vinoparkavi (FWL-14) conducts 4-period Lab in Class A AND 4-period Lab in Class B
 
@@ -564,7 +647,7 @@ async function runAllTests() {
     assignments: new Map(),
   };
   const contextClassA = {
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
     totalLabsCount: 1,
     rng: new SeededRandom(2026),
     hodAllocationsMap: new Map(),
@@ -621,7 +704,7 @@ async function runAllTests() {
     assignments: new Map(),
   };
   const contextClassB = {
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
     totalLabsCount: 1,
     rng: new SeededRandom(2027),
     hodAllocationsMap: new Map(),
@@ -662,10 +745,10 @@ async function runAllTests() {
   // Step 5: Verify multi-class validator pass for Class B against Class A occupancy
   const valClassB = validateTimetable(classBSessions, {
     resolvedRequirements: [
-      { courseCode: '22CSP09', totalPeriod: 4, isLab: true },
+      { courseCode: '22CSP09', totalPeriod: 4, isLab: true, labBlockSize: 4 },
       { courseCode: '22CSC14', totalPeriod: 3, isLab: false },
     ],
-    gridConfig: { days: DEFAULT_DAYS, periods: DEFAULT_PERIODS },
+    gridConfig: { days: NEC_DAYS, periods: NEC_PERIODS },
     existingGlobalOccupancy: globalFacultyOccupancyForB,
   });
   assert(valClassB.isValid, 'Class B timetable passes validation with external Class A occupancy active');

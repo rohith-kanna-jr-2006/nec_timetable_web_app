@@ -525,10 +525,11 @@ async function runTests() {
   /**
    * Seeds one real session through POST /api/timetable/session, trying slots
    * until an unoccupied one is found. Returns the created session or null.
+   * NEC 7-period grid: P1-P7, days MON-FRI.
    */
   async function seedSession(version, context, courseCode, facultyId) {
-    const candidates = ['SAT', 'FRI'];
-    const periods = ['P8', 'P7', 'P6', 'P5', 'P4', 'P3', 'P2', 'P1'];
+    const candidates = ['FRI', 'THU', 'WED', 'TUE', 'MON'];
+    const periods = ['P7', 'P6', 'P5', 'P4', 'P3', 'P2', 'P1'];
     for (const day of candidates) {
       for (const period of periods) {
         const res = await makeRequest(app, {

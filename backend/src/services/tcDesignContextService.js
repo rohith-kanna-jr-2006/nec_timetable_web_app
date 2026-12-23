@@ -72,7 +72,7 @@ function resolveRequiredPeriods(course) {
 
 /**
  * Builds the authoritative facultyAssignments array for a course from its
- * HOD allocation, enriched with Faculty document data from the batch-loaded
+ * allocation (HOD or TC proposal), enriched with Faculty document data from the batch-loaded
  * faculty map.
  *
  * @param {Object}  allocation  - HODFacultyAllocation document (lean)
@@ -157,9 +157,10 @@ function resolveAuthoritativeFacultyAssignments(allocation, facultyMap, policy) 
  * @param {string} allocationStatus   - computeAllocationStatus() result
  * @param {Object} policy             - getCourseAllocationPolicy() result
  * @param {Array}  validationErrors   - Faculty validation errors
+ * @param {Object} allocation         - HODFacultyAllocation document (lean) or null
  * @returns {{ eligible: boolean, reason: string|null }}
  */
-function computeTimetableEligibility(allocationStatus, policy, validationErrors) {
+function computeTimetableEligibility(allocationStatus, policy, validationErrors, allocation) {
   // MC_OPTIONAL_MAPPING with disabled mapping is always eligible (not a blocker)
   if (policy.rule === ALLOCATION_RULES.MC_OPTIONAL_MAPPING) {
     if (allocationStatus === 'OPTIONAL_NOT_MAPPED') {
@@ -177,25 +178,33 @@ function computeTimetableEligibility(allocationStatus, policy, validationErrors)
     return { eligible: false, reason: 'FACULTY_VALIDATION_ERROR' };
   }
 
-  // Allocation completeness
-  switch (allocationStatus) {
-    case 'UNALLOCATED':
-      return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
-    case 'INCOMPLETE':
-    case 'PRIMARY_ONLY':
-      return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_INCOMPLETE' };
-    case 'MATHS_BME_MISSING':
-      return { eligible: false, reason: 'MATHS_BME_FACULTY_REQUIRED' };
-    case 'ENGLISH_MISSING':
-      return { eligible: false, reason: 'ENGLISH_FACULTY_REQUIRED' };
-    case 'COMPLETE':
-    case 'COMPLETE_2':
-    case 'COMPLETE_3':
-    case 'MAPPED':
-      return { eligible: true, reason: null };
-    default:
-      return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
+  // Handle TC proposals (DRAFT, assignedBy: 'TC')
+  if (allocation && allocation.status === 'DRAFT' && allocation.assignedBy === 'TC') {
+    // TC proposals are eligible if they have valid faculty assignments
+    return { eligible: true, reason: null };
   }
+
+  // Handle HOD allocations (APPROVED or non-REJECTED)
+  if (allocation && allocation.status !== 'REJECTED') {
+    switch (allocationStatus) {
+      case 'UNALLOCATED':
+      case 'INCOMPLETE':
+      case 'PRIMARY_ONLY':
+      case 'MATHS_BME_MISSING':
+      case 'ENGLISH_MISSING':
+        return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_INCOMPLETE' };
+      case 'COMPLETE':
+      case 'COMPLETE_2':
+      case 'COMPLETE_3':
+      case 'MAPPED':
+        return { eligible: true, reason: null };
+      default:
+        return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
+    }
+  }
+
+  // Default: no allocation
+  return { eligible: false, reason: 'HOD_FACULTY_ALLOCATION_REQUIRED' };
 }
 
 // ---------------------------------------------------------------------------
@@ -257,10 +266,13 @@ async function getTCTimetableDesignContext(academicContextId) {
     category: { $nin: ['PEC', 'OEC'] },
   }).sort({ courseCode: 1 }).lean();
 
-  // ---- 4. Batch-load HOD Allocations for this context (1 query) ----
+  // ---- 4. Batch-load HOD Allocations and TC Proposals for this context (1 query) ----
   const allAllocations = await HODFacultyAllocation.find({
     academicContextId: context._id,
-    status: { $ne: 'REJECTED' },
+    $or: [
+      { status: { $ne: 'REJECTED' } }, // HOD allocations (any non-rejected status)
+      { status: 'DRAFT', assignedBy: 'TC' } // TC proposals
+    ]
   }).lean();
 
   // Build allocation lookup by courseCode
@@ -363,7 +375,7 @@ async function getTCTimetableDesignContext(academicContextId) {
     const sessionType = isLab ? 'LAB' : (course.courseType || 'THEORY');
 
     const { eligible, reason } = computeTimetableEligibility(
-      allocationStatus, policy, validationErrors
+      allocationStatus, policy, validationErrors, allocation
     );
 
     // Determine timetable mapping state

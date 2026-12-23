@@ -1,3 +1,5 @@
+const { isAfternoonLabBlock } = require('./timetableGrid');
+
 /**
  * Candidate Scorer & Least-Constraining Value (LCV) Evaluator
  *
@@ -27,22 +29,24 @@ function scoreCandidate(candidate, variable, state, context) {
   // 1. LAB-SPECIFIC SCORING
   // ----------------------------------------------------
   if (candidate.isLab) {
+    // Use isAfternoonLabBlock for correct LAB afternoon classification
+    const isAfternoonLab = isAfternoonLabBlock(candidate.periods);
     if (totalLabsCount === 1) {
       // Single-lab rule: morning preferred (soft preference)
-      if (candidate.session === 'MORNING') {
+      if (!isAfternoonLab) {
         score += 100;
       }
     } else if (totalLabsCount > 1) {
-      // Multi-lab rule: at least one lab MUST be afternoon.
-      // Heavily prioritize afternoon if none is scheduled yet
-      const afternoonLabsCount = scheduledLabs.filter((lab) => lab.session === 'AFTERNOON').length;
+      // Multi-lab rule: at least one lab MUST be afternoon LAB.
+      // Heavily prioritize afternoon LAB if none is scheduled yet
+      const afternoonLabsCount = scheduledLabs.filter((lab) => isAfternoonLabBlock(lab.periods)).length;
       if (afternoonLabsCount === 0) {
-        if (candidate.session === 'AFTERNOON') {
+        if (isAfternoonLab) {
           score += 120;
         }
       } else {
         // Afternoon requirement already fulfilled, morning is fine
-        if (candidate.session === 'MORNING') {
+        if (!isAfternoonLab) {
           score += 50;
         }
       }
