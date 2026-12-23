@@ -109,6 +109,12 @@ async function runIntegrityTests() {
   try {
     await connectDB();
 
+    // Ensure canonical seed state exists
+    const { seedAcademicContext } = require('../src/seeds/seedAcademicContext');
+    const { seedTimetable } = require('../src/seeds/seedTimetable');
+    await seedAcademicContext();
+    await seedTimetable();
+
     // Setup Test Users
     const salt = await bcrypt.genSalt(10);
     const hash = await bcrypt.hash('Password@123', salt);

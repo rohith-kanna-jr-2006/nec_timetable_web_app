@@ -3,15 +3,20 @@
  *
  * Defines authoritative days, periods, morning/afternoon sessions,
  * break boundaries, and block validation rules.
+ *
+ * NEC 7-period grid: P1-P7 (Lunch between P4 and P5)
+ * LAB blocks MAY span P4-P7 (lunch crossing is allowed for LABs per NEC rules)
  */
 
 const DEFAULT_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI'];
-const DEFAULT_PERIODS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8'];
+const DEFAULT_PERIODS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7'];
 
 const MORNING_PERIODS = ['P1', 'P2', 'P3', 'P4'];
-const AFTERNOON_PERIODS = ['P5', 'P6', 'P7', 'P8'];
+const AFTERNOON_PERIODS = ['P5', 'P6', 'P7'];
 
 // Break definitions: lunch interval is between P4 and P5
+// NOTE: crossesBreak() is used for THEORY validation only.
+// LAB blocks are ALLOWED to span P4-P7 (lunch crossing permitted per NEC scheduling rules).
 const MAJOR_BREAKS = [
   { afterPeriod: 'P4', name: 'Lunch Interval', morningBound: 'P4', afternoonBound: 'P5' },
 ];
@@ -32,9 +37,31 @@ function isMorningBlock(periods) {
 
 /**
  * Checks if a set of periods is completely within the afternoon session
+ * (Generic theory/session definition: P5, P6, P7 only)
  */
 function isAfternoonBlock(periods) {
   return periods.every((p) => AFTERNOON_PERIODS.includes(p));
+}
+
+/**
+ * Checks if a LAB block should be classified as an AFTERNOON LAB for scheduling heuristics.
+ *
+ * NEC LAB Semantics:
+ * - A LAB block is "afternoon" if it contains ANY afternoon period (P5, P6, P7)
+ * - This includes: P5-P7, P4-P7, P4-P6, P3-P6, P2-P5 (if duration permits)
+ * - A LAB block is "morning" ONLY if it is entirely within P1-P4
+ *
+ * This is distinct from isAfternoonBlock() which requires ALL periods to be afternoon.
+ * For LAB scheduling (multi-lab rule, fallback preference), any block touching afternoon
+ * counts as an afternoon lab.
+ */
+function isAfternoonLabBlock(periods) {
+  // Morning-only LAB: entirely within P1-P4
+  if (periods.every((p) => MORNING_PERIODS.includes(p))) {
+    return false;
+  }
+  // Any block containing P5, P6, or P7 is an afternoon LAB
+  return periods.some((p) => AFTERNOON_PERIODS.includes(p));
 }
 
 /**
@@ -63,10 +90,13 @@ function arePeriodsConsecutive(periods, allPeriods = DEFAULT_PERIODS) {
 }
 
 /**
- * Generates all valid continuous lab blocks of length `blockSize` for a given day
- * that do NOT cross any major breaks.
+ * Generates all valid continuous lab blocks of length `blockSize` for a given day.
+ *
+ * NEC Rule: LAB blocks MAY span P4-P7 (lunch crossing is permitted for laboratories).
+ * This function does NOT filter out blocks that cross the lunch break.
+ * The crossesBreak() check is intentionally omitted for LAB block generation.
  */
-function getValidLabBlocksForDay(day, blockSize = 4, allPeriods = DEFAULT_PERIODS) {
+function getValidLabBlocksForDay(day, blockSize, allPeriods = DEFAULT_PERIODS) {
   const blocks = [];
   const n = allPeriods.length;
 
@@ -76,21 +106,24 @@ function getValidLabBlocksForDay(day, blockSize = 4, allPeriods = DEFAULT_PERIOD
     // Hard check 1: consecutive
     if (!arePeriodsConsecutive(candidatePeriods, allPeriods)) continue;
 
-    // Hard check 2: must not cross a major break (e.g. lunch interval)
-    if (crossesBreak(candidatePeriods)) continue;
-
-    // Determine session
+    // Determine session for scheduling heuristics (not a hard constraint)
+    // For LAB blocks spanning P4-P7 (crossing lunch), mark as 'AFTERNOON' for heuristic purposes
     const isMorning = isMorningBlock(candidatePeriods);
     const isAfternoon = isAfternoonBlock(candidatePeriods);
+    const crossesLunch = crossesBreak(candidatePeriods);
 
-    if (isMorning || isAfternoon) {
-      blocks.push({
-        day,
-        periods: candidatePeriods,
-        session: isMorning ? 'MORNING' : 'AFTERNOON',
-        duration: blockSize,
-      });
-    }
+    let session;
+    if (isMorning) session = 'MORNING';
+    else if (isAfternoon) session = 'AFTERNOON';
+    else if (crossesLunch) session = 'AFTERNOON'; // P4-P7 blocks treated as afternoon for heuristics
+    else continue; // Should not happen with consecutive periods
+
+    blocks.push({
+      day,
+      periods: candidatePeriods,
+      session,
+      duration: blockSize,
+    });
   }
 
   return blocks;
@@ -105,6 +138,7 @@ module.exports = {
   getPeriodIndex,
   isMorningBlock,
   isAfternoonBlock,
+  isAfternoonLabBlock,
   crossesBreak,
   arePeriodsConsecutive,
   getValidLabBlocksForDay,

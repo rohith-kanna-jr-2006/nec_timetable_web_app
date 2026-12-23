@@ -157,9 +157,10 @@ function resolveAuthoritativeFacultyAssignments(allocation, facultyMap, policy) 
  * @param {string} allocationStatus   - computeAllocationStatus() result
  * @param {Object} policy             - getCourseAllocationPolicy() result
  * @param {Array}  validationErrors   - Faculty validation errors
+ * @param {Object} allocation         - HODFacultyAllocation document (lean) or null
  * @returns {{ eligible: boolean, reason: string|null }}
  */
-function computeTimetableEligibility(allocationStatus, policy, validationErrors) {
+function computeTimetableEligibility(allocationStatus, policy, validationErrors, allocation) {
   // MC_OPTIONAL_MAPPING with disabled mapping is always eligible (not a blocker)
   if (policy.rule === ALLOCATION_RULES.MC_OPTIONAL_MAPPING) {
     if (allocationStatus === 'OPTIONAL_NOT_MAPPED') {
@@ -374,7 +375,7 @@ async function getTCTimetableDesignContext(academicContextId) {
     const sessionType = isLab ? 'LAB' : (course.courseType || 'THEORY');
 
     const { eligible, reason } = computeTimetableEligibility(
-      allocationStatus, policy, validationErrors
+      allocationStatus, policy, validationErrors, allocation
     );
 
     // Determine timetable mapping state

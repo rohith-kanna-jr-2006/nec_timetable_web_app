@@ -22,7 +22,7 @@ async function markAsRead(notificationId, userId) {
   return Notification.findOneAndUpdate(
     { _id: notificationId, recipientUserId: userId },
     { isRead: true },
-    { new: true }
+    { new: true, runValidators: true }
   );
 }
 
@@ -32,7 +32,8 @@ async function markAsRead(notificationId, userId) {
 async function markAllAsRead(userId) {
   return Notification.updateMany(
     { recipientUserId: userId, isRead: false },
-    { isRead: true }
+    { isRead: true },
+    { runValidators: true }
   );
 }
 

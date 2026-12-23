@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useToast } from '../../context/ToastContext';
 import { getAcademicContexts } from '../../services/academicContextService';
 import { getCourses } from '../../services/courseService';
-import { getHODAllocations, validateCohortAllocations, transitionTimetableVersion } from '../../services/hodAllocationService';
-import { generateFromContext, getDesignContext, getContextStatus, getVersionById, getClassAdvisors } from '../../services/timetableService';
+import { getHODAllocations, validateCohortAllocations, transitionTimetableVersion, getClassAdvisors } from '../../services/hodAllocationService';
+import { generateFromContext, getDesignContext, getContextStatus } from '../../services/timetableService';
 import { describeError } from '../../services/api';
 import {
   RELEVANT_YEARS,

@@ -24,8 +24,9 @@ async function seedAcademicContext() {
   for (const ctx of contexts) {
     await AcademicContext.findOneAndUpdate(
       {
-        academicYearFrom: ctx.academicYearFrom,
-        academicYearTo: ctx.academicYearTo,
+        // Match existing documents using only the legacy identity fields.
+        // Pre-validate middleware will populate academicYearFrom/To from academicYear.
+        academicYear: ctx.academicYear,
         semester: ctx.semester,
         department: ctx.department,
         year: ctx.year,

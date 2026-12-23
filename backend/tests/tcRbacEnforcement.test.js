@@ -83,6 +83,10 @@ async function run() {
 
   await connectDB();
 
+  // Ensure canonical AcademicContexts exist
+  const { seedAcademicContext } = require('../src/seeds/seedAcademicContext');
+  await seedAcademicContext();
+
   const hash = await bcrypt.hash('TestPass123!', 10);
   const TEST_EMAILS = {
     tc: 'rbac_tc@nec.edu.in',
@@ -95,7 +99,7 @@ async function run() {
     { name: 'RBAC TC', email: TEST_EMAILS.tc, passwordHash: hash, role: 'TC', isActive: true },
     { name: 'RBAC HOD', email: TEST_EMAILS.hod, passwordHash: hash, role: 'HOD', isActive: true },
     { name: 'RBAC Admin', email: TEST_EMAILS.admin, passwordHash: hash, role: 'ADMIN', isActive: true },
-    { name: 'RBAC Faculty', email: TEST_EMAILS.faculty, passwordHash: hash, role: 'FACULTY', isActive: true },
+    { name: 'RBAC Faculty', email: TEST_EMAILS.faculty, passwordHash: hash, role: 'FACULTY', facultyId: 'FWL-04', isActive: true },
   ];
 
   for (const u of testUsersData) {
@@ -288,8 +292,8 @@ async function run() {
           academicContextId: ctx._id,
           courseCode: hodAlloc.courseCode,
           facultyId: hodAlloc.facultyId,
-          day: 'SAT',
-          period: 'P8',
+          day: 'MON',
+          period: 'P1',
           room: 'LH-101',
         },
       });

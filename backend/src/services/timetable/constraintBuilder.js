@@ -126,7 +126,7 @@ async function buildSchedulingContext(input = {}) {
 
       if (version && !version.academicContextId) {
         // Backfill context anchor on the found legacy version
-        await TimetableVersion.findByIdAndUpdate(version._id, { academicContextId: context._id });
+        await TimetableVersion.findByIdAndUpdate(version._id, { academicContextId: context._id }, { runValidators: true });
         version.academicContextId = context._id;
       }
     }

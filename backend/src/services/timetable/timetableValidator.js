@@ -6,7 +6,15 @@
  * Any constraint failure causes the solution to be rejected.
  */
 
-const { arePeriodsConsecutive, crossesBreak, isAfternoonBlock } = require('./timetableGrid');
+const { arePeriodsConsecutive, crossesBreak, isAfternoonBlock, isAfternoonLabBlock } = require('./timetableGrid');
+
+/**
+ * Gets the required lab duration for a course from resolvedRequirements
+ */
+function getRequiredLabDuration(courseCode, resolvedRequirements) {
+  const req = resolvedRequirements.find(r => r.courseCode === courseCode && r.isLab);
+  return req ? (req.labBlockSize || req.totalPeriod || 4) : 4;
+}
 
 /**
  * Validates a generated assignment dataset against all 14 mandatory institutional hard constraints.
@@ -107,7 +115,7 @@ function validateGeneratedSchedule(assignments, problemSpec) {
     }
   }
 
-  // 4. Check: All lab blocks are continuous and do not cross breaks
+  // 4. Check: All lab blocks are continuous and do not cross breaks (except LABs may cross lunch)
   const labSessionsByCourseDay = new Map();
   assignments.filter((s) => s.sessionType === 'LAB').forEach((s) => {
     const key = `${s.courseCode}_${s.day}`;
@@ -123,16 +131,21 @@ function validateGeneratedSchedule(assignments, problemSpec) {
     // Sort by period order
     labSessions.sort((a, b) => periods.indexOf(a.period) - periods.indexOf(b.period));
     const blockPeriods = labSessions.map((s) => s.period);
+    const courseCode = labSessions[0].courseCode;
 
-    // Exactly 4 periods check
-    if (blockPeriods.length !== 4) {
+    // Get required duration from resolvedRequirements (data-driven, not hardcoded)
+    const requiredDuration = getRequiredLabDuration(courseCode, resolvedRequirements);
+
+    // Exactly requiredDuration periods check (not hardcoded 4)
+    if (blockPeriods.length !== requiredDuration) {
       errors.push({
-        code: 'LAB_NOT_FOUR_PERIODS',
+        code: 'LAB_PERIOD_COUNT_MISMATCH',
         key,
-        courseCode: labSessions[0].courseCode,
+        courseCode,
         day: labSessions[0].day,
         periods: blockPeriods,
-        message: `Laboratory block for '${key}' must occupy exactly 4 continuous periods (found ${blockPeriods.length}).`,
+        requiredDuration,
+        message: `Laboratory block for '${key}' must occupy exactly ${requiredDuration} continuous periods (found ${blockPeriods.length}).`,
       });
     }
 
@@ -146,29 +159,24 @@ function validateGeneratedSchedule(assignments, problemSpec) {
       });
     }
 
-    // Break crossing check
-    if (crossesBreak(blockPeriods)) {
-      errors.push({
-        code: 'LAB_CROSSES_BREAK',
-        key,
-        periods: blockPeriods,
-        message: `Laboratory block for '${key}' crosses a major interval/lunch break (${blockPeriods.join(', ')}).`,
-      });
-    }
+    // Break crossing check: LAB blocks are ALLOWED to span P4-P7 (NEC rule)
+    // crossesBreak() is NOT applied as a hard constraint for LABs
+    // Only flag if block crosses a break that is NOT the lunch break between P4-P5
+    // (Currently only lunch break exists, so no LAB break crossing errors)
 
     distinctLabBlocks.push({
-      courseCode: labSessions[0].courseCode,
+      courseCode,
       day: labSessions[0].day,
       periods: blockPeriods,
-      isAfternoon: isAfternoonBlock(blockPeriods),
+      isAfternoon: isAfternoonLabBlock(blockPeriods),
     });
   }
 
   // 5. Check: Multi-lab afternoon rule
-  // If numberOfLabs > 1, AT LEAST ONE laboratory block MUST be placed in an afternoon session.
+  // If numberOfLabs > 1, AT LEAST ONE laboratory block MUST be placed in an afternoon LAB session.
   const totalLabRequirements = resolvedRequirements.filter((r) => r.isLab);
   if (totalLabRequirements.length > 1) {
-    const hasAfternoonLab = distinctLabBlocks.some((b) => b.isAfternoon);
+    const hasAfternoonLab = distinctLabBlocks.some((b) => isAfternoonLabBlock(b.periods));
     if (!hasAfternoonLab) {
       errors.push({
         code: 'MULTI_LAB_AFTERNOON_REQUIRED',
