@@ -89,6 +89,11 @@ async function validateSessionCounts({ academicContextId, timetableVersionId }) 
       (s.facultyAssignments || []).forEach((fa) => fa.facultyId && facultyIds.add(fa.facultyId));
     });
 
+    const actualPeriodSlots = forCourse.reduce(
+      (sum, s) => sum + (typeof s.duration === 'number' && s.duration > 0 ? s.duration : 1),
+      0
+    );
+
     return {
       courseCode: code,
       courseName: course ? course.courseName : null,
@@ -97,9 +102,10 @@ async function validateSessionCounts({ academicContextId, timetableVersionId }) 
       isMultiFaculty: facultyIds.size > 1,
       requiredPeriods: requirement.requiredPeriods,
       requirementSource: requirement.source,
-      actualSessions: forCourse.length,
-      // Class events, never multiplied by the number of faculty on the session.
-      matches: requirement.source !== 'MISSING' && requirement.requiredPeriods === forCourse.length,
+      actualSessions: actualPeriodSlots,
+      sessionDocumentCount: forCourse.length,
+      // Class period slots, never multiplied by the number of faculty on the session.
+      matches: requirement.source !== 'MISSING' && requirement.requiredPeriods === actualPeriodSlots,
       isComplete: requirement.source !== 'MISSING',
     };
   });

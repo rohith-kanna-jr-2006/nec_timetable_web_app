@@ -75,7 +75,7 @@ async function runIsolatedDbValidation() {
     // separate authoritative dataset of 27, so the two counts differ by design.
     assert(initialFacultyCount === 52, `First seed: Exactly 52 faculty created (got: ${initialFacultyCount})`);
     assert(initialWorkloadCount === 27, `First seed: Exactly 27 workloads created (got: ${initialWorkloadCount})`);
-    assert(initialCourseCount === 119, `First seed: Exactly 119 courses created (got: ${initialCourseCount})`);
+    assert(initialCourseCount === 124, `First seed: Exactly 124 courses created (109 UG + 10 PG + 5 ACTIVITY) (got: ${initialCourseCount})`);
     assert(initialUserCount >= 4, `First seed: Standard users created (got: ${initialUserCount})`);
 
     // 3. Second seed pass (Idempotency verification)

@@ -6,7 +6,13 @@
  * Any constraint failure causes the solution to be rejected.
  */
 
-const { arePeriodsConsecutive, crossesBreak, isAfternoonBlock, isAfternoonLabBlock } = require('./timetableGrid');
+const {
+  arePeriodsConsecutive,
+  crossesBreak,
+  isAfternoonBlock,
+  isAfternoonLabBlock,
+  expandSessionsToSlots,
+} = require('./timetableGrid');
 
 /**
  * Gets the required lab duration for a course from resolvedRequirements
@@ -36,9 +42,14 @@ function validateGeneratedSchedule(assignments, problemSpec) {
 
   const { days, periods } = gridConfig;
 
+  // Expand block-level sessions (e.g. period: 'P4', duration: 4) into occupied
+  // per-period slots so conflict, continuity, and period-count checks work
+  // uniformly for both block-level docs and legacy per-period docs.
+  const slotAssignments = expandSessionsToSlots(assignments, periods);
+
   // 1. Check: Every required course period count is present
   const courseCountMap = new Map();
-  assignments.forEach((s) => {
+  slotAssignments.forEach((s) => {
     courseCountMap.set(s.courseCode, (courseCountMap.get(s.courseCode) || 0) + 1);
   });
 
@@ -55,7 +66,7 @@ function validateGeneratedSchedule(assignments, problemSpec) {
 
   // 2. Check: Class double-booking conflicts & exact duplicate session prevention
   const classOccupancy = new Map();
-  for (const session of assignments) {
+  for (const session of slotAssignments) {
     const slotKey = `${session.day}_${session.period}`;
     if (classOccupancy.has(slotKey)) {
       const existing = classOccupancy.get(slotKey);
@@ -80,7 +91,7 @@ function validateGeneratedSchedule(assignments, problemSpec) {
 
   // 3. Check: Global faculty conflicts (across this class AND other classes)
   const facultyOccupancy = new Map();
-  for (const session of assignments) {
+  for (const session of slotAssignments) {
     const sessionFacultyList =
       Array.isArray(session.facultyAssignments) && session.facultyAssignments.length > 0
         ? session.facultyAssignments.map((a) => a.facultyId)
@@ -117,7 +128,7 @@ function validateGeneratedSchedule(assignments, problemSpec) {
 
   // 4. Check: All lab blocks are continuous and do not cross breaks (except LABs may cross lunch)
   const labSessionsByCourseDay = new Map();
-  assignments.filter((s) => s.sessionType === 'LAB').forEach((s) => {
+  slotAssignments.filter((s) => s.sessionType === 'LAB').forEach((s) => {
     const key = `${s.courseCode}_${s.day}`;
     if (!labSessionsByCourseDay.has(key)) {
       labSessionsByCourseDay.set(key, []);
@@ -259,7 +270,7 @@ function validateGeneratedSchedule(assignments, problemSpec) {
   }
 
   // 7. Check: Valid timetable slots
-  for (const s of assignments) {
+  for (const s of slotAssignments) {
     if (!days.includes(s.day)) {
       errors.push({
         code: 'INVALID_DAY',
@@ -278,7 +289,7 @@ function validateGeneratedSchedule(assignments, problemSpec) {
 
   // 8. Check: Correct HOD Faculty
   if (hodAllocationsMap) {
-    for (const s of assignments) {
+    for (const s of slotAssignments) {
       const alloc = hodAllocationsMap.get(s.courseCode);
       if (!alloc) {
         errors.push({

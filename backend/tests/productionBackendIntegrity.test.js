@@ -331,14 +331,15 @@ async function runIntegrityTests() {
     const generatedVersion = genRes.body.data.timetableVersion;
     assert(generatedVersion && generatedVersion._id, 'Generation created a TimetableVersion record');
     assert(generatedVersion.status === 'GENERATED', `Generated version has status 'GENERATED' (got: '${generatedVersion.status}')`);
-    assert(genRes.body.data.sessionsCreated === 8, `Generation created 8 sessions (got: ${genRes.body.data.sessionsCreated})`);
+    assert(genRes.body.data.sessionsCreated === 5, `Generation created 5 session blocks (4 theory + 1 lab block = 8 periods) (got: ${genRes.body.data.sessionsCreated})`);
+    assert(genRes.body.data.scheduledPeriodSlots === 8, `Generation reports 8 scheduledPeriodSlots (got: ${genRes.body.data.scheduledPeriodSlots})`);
 
     // ============================================================
     // AREA F: TIMETABLESESSIONS CANONICAL IDENTITY
     // ============================================================
     console.log('\n--- AREA F: TimetableSessions Canonical Identity ---');
     const sessions = await TimetableSession.find({ timetableVersionId: generatedVersion._id });
-    assert(sessions.length === 8, `Persisted sessions strictly match generated count 8 (got: ${sessions.length})`);
+    assert(sessions.length === 5, `Persisted session blocks strictly match generated count 5 (got: ${sessions.length})`);
 
     const hasSuffix = sessions.some(s => s.courseName.includes('(PSE)') || s.courseName.includes('(PBL)'));
     assert(!hasSuffix, 'Zero generated TimetableSession records contain presentation suffixes (PSE) or (PBL)');
@@ -366,7 +367,8 @@ async function runIntegrityTests() {
     assert(matrixRes.statusCode === 200, 'GET /api/timetable/review-matrix returns HTTP 200');
     assert(matrixRes.body.success === true, 'Review matrix response success is true');
     assert(Array.isArray(matrixRes.body.data.sessions), 'Review matrix returns sessions array');
-    assert(matrixRes.body.data.sessionCount === 8, `Review matrix sessionCount is 8 (got: ${matrixRes.body.data.sessionCount})`);
+    assert(matrixRes.body.data.sessionCount === 5, `Review matrix sessionCount is 5 (got: ${matrixRes.body.data.sessionCount})`);
+    assert(matrixRes.body.data.summary.scheduledPeriods === 8, `Review matrix scheduledPeriods is 8 (got: ${matrixRes.body.data.summary.scheduledPeriods})`);
     assert(matrixRes.body.data.timetableVersionId === generatedVersion._id.toString(), 'Review matrix matches requested versionId');
 
     // Verify alias /api/timetable/matrix
@@ -376,7 +378,7 @@ async function runIntegrityTests() {
       headers: { Authorization: `Bearer ${acToken}` },
     });
     assert(aliasRes.statusCode === 200, 'Alias GET /api/timetable/matrix returns HTTP 200');
-    assert(aliasRes.body.data.sessionCount === 8, 'Alias matrix returns identical session count');
+    assert(aliasRes.body.data.sessionCount === 5, 'Alias matrix returns identical session count');
 
     // Historical / Non-existent version isolation: returns 404 NOT_FOUND
     const dummyVersionId = new mongoose.Types.ObjectId();

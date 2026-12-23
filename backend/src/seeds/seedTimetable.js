@@ -235,40 +235,6 @@ async function seedTimetable() {
       sessionType: 'LAB',
       duration: 3,
     },
-    {
-      timetableVersionId: version._id,
-      academicContextId: context._id,
-      courseCode: '22CSP10',
-      courseName: 'Object Oriented Software Engineering Laboratory',
-      facultyId: 'FWL-03',
-      facultyName: 'Dr. S. Karpusamy',
-      facultyAssignments: [
-        { facultyId: 'FWL-03', facultyName: 'Dr. S. Karpusamy', role: 'PRIMARY' },
-        { facultyId: 'FWL-04', facultyName: 'Dr. A. Manchula', role: 'ADDITIONAL' },
-      ],
-      day: 'TUE',
-      period: 'P6',
-      room: 'Systems Lab 2',
-      sessionType: 'LAB',
-      duration: 3,
-    },
-    {
-      timetableVersionId: version._id,
-      academicContextId: context._id,
-      courseCode: '22CSP10',
-      courseName: 'Object Oriented Software Engineering Laboratory',
-      facultyId: 'FWL-03',
-      facultyName: 'Dr. S. Karpusamy',
-      facultyAssignments: [
-        { facultyId: 'FWL-03', facultyName: 'Dr. S. Karpusamy', role: 'PRIMARY' },
-        { facultyId: 'FWL-04', facultyName: 'Dr. A. Manchula', role: 'ADDITIONAL' },
-      ],
-      day: 'TUE',
-      period: 'P7',
-      room: 'Systems Lab 2',
-      sessionType: 'LAB',
-      duration: 3,
-    },
 
     // --- WEDNESDAY ---
     {
@@ -310,23 +276,6 @@ async function seedTimetable() {
       ],
       day: 'WED',
       period: 'P3',
-      room: 'Web Tech Lab',
-      sessionType: 'LAB',
-      duration: 2,
-    },
-    {
-      timetableVersionId: version._id,
-      academicContextId: context._id,
-      courseCode: '22CSP09',
-      courseName: 'Full Stack Development Laboratory',
-      facultyId: 'FWL-14',
-      facultyName: 'Ms. D. Vinoparkavi',
-      facultyAssignments: [
-        { facultyId: 'FWL-14', facultyName: 'Ms. D. Vinoparkavi', role: 'PRIMARY' },
-        { facultyId: 'FWL-06', facultyName: 'Mrs. E. Padma', role: 'ADDITIONAL' },
-      ],
-      day: 'WED',
-      period: 'P4',
       room: 'Web Tech Lab',
       sessionType: 'LAB',
       duration: 2,
@@ -385,23 +334,6 @@ async function seedTimetable() {
       ],
       day: 'THU',
       period: 'P1',
-      room: 'Web Tech Lab',
-      sessionType: 'LAB',
-      duration: 2,
-    },
-    {
-      timetableVersionId: version._id,
-      academicContextId: context._id,
-      courseCode: '22CSP09',
-      courseName: 'Full Stack Development Laboratory',
-      facultyId: 'FWL-14',
-      facultyName: 'Ms. D. Vinoparkavi',
-      facultyAssignments: [
-        { facultyId: 'FWL-14', facultyName: 'Ms. D. Vinoparkavi', role: 'PRIMARY' },
-        { facultyId: 'FWL-06', facultyName: 'Mrs. E. Padma', role: 'ADDITIONAL' },
-      ],
-      day: 'THU',
-      period: 'P2',
       room: 'Web Tech Lab',
       sessionType: 'LAB',
       duration: 2,
@@ -573,7 +505,11 @@ async function seedTimetable() {
   ];
 
   const inserted = await TimetableSession.insertMany(sessions);
-  console.log(`[Seed] Successfully seeded ${inserted.length} timetable sessions across Mon-Fri.`);
+  const totalDuration = inserted.reduce((sum, s) => sum + (s.duration || 1), 0);
+  await TimetableVersion.findByIdAndUpdate(version._id, {
+    totalScheduledPeriods: totalDuration,
+  });
+  console.log(`[Seed] Successfully seeded ${inserted.length} timetable session blocks (${totalDuration} period slots) across Mon-Fri.`);
 
   const hodAllocsMap = new Map();
 

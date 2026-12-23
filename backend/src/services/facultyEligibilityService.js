@@ -1,22 +1,5 @@
 const Faculty = require('../models/Faculty');
-
-/**
- * Normalizes institution department naming variations to canonical department tokens.
- */
-function normalizeDepartment(dept) {
-  if (!dept) return '';
-  const s = String(dept).toUpperCase().trim();
-  if (s.includes('COMPUTER SCIENCE') || s.includes('CSE')) return 'CSE';
-  if (s.includes('ELECTRONICS') || s.includes('ECE')) return 'ECE';
-  if (s.includes('MECHANICAL') || s.includes('MECH')) return 'MECH';
-  if (s.includes('CIVIL')) return 'CIVIL';
-  if (s.includes('ELECTRICAL') || s.includes('EEE')) return 'EEE';
-  if (s.includes('INFORMATION') || s.includes('IT')) return 'IT';
-  if (s.includes('MATH') || s.includes('MATHEMATICS')) return 'MATHEMATICS';
-  if (s.includes('ENGLISH')) return 'ENGLISH';
-  if (s.includes('SCIENCE & HUMANITIES') || s.includes('H&S')) return 'H&S';
-  return s;
-}
+const { normalizeDepartment } = require('../utils/departmentNormalizer');
 
 /**
  * Reusable faculty eligibility service.

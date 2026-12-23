@@ -111,11 +111,13 @@ async function runR22CurriculumTests() {
     console.log('--- 1. Course Dataset & Category Distribution Checks ---');
     const totalCourses = await Course.countDocuments({ isActive: true });
     const r22UgCourses = await Course.find({ isR22UG: true, isActive: true }).lean();
-    const pgCourses = await Course.find({ isR22UG: false, isActive: true }).lean();
+    const pgCourses = await Course.find({ isR22UG: false, category: { $ne: 'ACTIVITY' }, isActive: true }).lean();
+    const activityCourses = await Course.find({ category: 'ACTIVITY', isActive: true }).lean();
 
     assert(r22UgCourses.length === 109, `Exactly 109 official R22 CSE UG courses found in DB (got: ${r22UgCourses.length})`);
     assert(pgCourses.length === 10, `Exactly 10 preserved PG workload courses found in DB (got: ${pgCourses.length})`);
-    assert(totalCourses === 119, `Total active courses count is 119 (109 UG + 10 PG) (got: ${totalCourses})`);
+    assert(activityCourses.length === 5, `Exactly 5 ACTIVITY pseudo-courses found in DB (got: ${activityCourses.length})`);
+    assert(totalCourses === 124, `Total active courses count is 124 (109 UG + 10 PG + 5 ACTIVITY) (got: ${totalCourses})`);
 
     // 2. Regulation & Curriculum Year verification
     console.log('\n--- 2. Regulation & Curriculum Year Integrity ---');
@@ -214,16 +216,17 @@ async function runR22CurriculumTests() {
     // 7. Seed Idempotency
     console.log('\n--- 7. Seed Idempotency Check ---');
     const resIdempotent = await seedCourses();
-    assert(resIdempotent.totalCourses === 119, `Second seed pass preserves 119 total courses (got: ${resIdempotent.totalCourses})`);
+    assert(resIdempotent.totalCourses === 124, `Second seed pass preserves 124 total courses (got: ${resIdempotent.totalCourses})`);
     assert(resIdempotent.r22UgCount === 109, `Second seed pass preserves 109 R22 UG courses (got: ${resIdempotent.r22UgCount})`);
     assert(resIdempotent.pgCount === 10, `Second seed pass preserves 10 PG courses (got: ${resIdempotent.pgCount})`);
+    assert(resIdempotent.activityCount === 5, `Second seed pass preserves 5 ACTIVITY courses (got: ${resIdempotent.activityCount})`);
 
     // 8. Course APIs
     console.log('\n--- 8. Course API Verification ---');
     // List all
     const resList = await makeRequest(app, { method: 'GET', path: '/api/courses?limit=100' });
     assert(resList.statusCode === 200, 'GET /api/courses returns HTTP 200');
-    assert(resList.body.data.pagination.total === 119, `GET /api/courses returns total 119 items (got: ${resList.body.data.pagination?.total})`);
+    assert(resList.body.data.pagination.total === 124, `GET /api/courses returns total 124 items (got: ${resList.body.data.pagination?.total})`);
 
     // Filter regulation=R22
     const resR22 = await makeRequest(app, { method: 'GET', path: '/api/courses?regulation=R22&limit=100' });

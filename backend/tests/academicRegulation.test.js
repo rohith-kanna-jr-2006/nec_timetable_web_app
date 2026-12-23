@@ -359,9 +359,9 @@ async function runAcademicRegulationTests() {
 
     // TEST 19
     console.log('\n--- TEST 19: Pagination does not hide Semester V/VII records ---');
-    // Default GET /api/courses without limit parameter returns all 119 records
+    // Default GET /api/courses without limit parameter returns all 124 active records (109 UG + 10 PG + 5 ACTIVITY)
     const resUnpaginated = await makeRequest(app, { method: 'GET', path: '/api/courses' });
-    assert(resUnpaginated.body.data.items.length === 119, `TEST 19: GET /api/courses returns all 119 records without truncation (got: ${resUnpaginated.body.data.items.length})`);
+    assert(resUnpaginated.body.data.items.length === 124, `TEST 19: GET /api/courses returns all 124 records without truncation (got: ${resUnpaginated.body.data.items.length})`);
     const sem5Included = resUnpaginated.body.data.items.some((c) => c.courseCode === '22CSC14');
     const sem7Included = resUnpaginated.body.data.items.some((c) => c.courseCode === '22GEA01');
     assert(sem5Included && sem7Included, 'TEST 19: Both Semester V (22CSC14) and Semester VII (22GEA01) are present in catalog');

@@ -29,6 +29,14 @@ router.get(
   timetableController.getDesignContext
 );
 
+// 35-Period Weekly Capacity Status — read-only, authenticated stakeholders
+router.get(
+  '/period-cap/:academicContextId',
+  authenticateUser,
+  requireRole('TC', 'AC', 'HOD', 'ADMIN'),
+  timetableController.getPeriodCap
+);
+
 // Version Management — read (public)
 router.get('/versions', timetableController.getVersions);
 router.get('/version/:id', timetableController.getVersionById);

@@ -11,6 +11,7 @@
 
 const Faculty = require('../models/Faculty');
 const Course = require('../models/Course');
+const { normalizeDepartment } = require('../utils/departmentNormalizer');
 
 const ALLOCATION_RULES = {
   THEORY_SINGLE: 'THEORY_SINGLE',
@@ -74,24 +75,6 @@ const CANONICAL_ALLOCATION_POLICIES = {
   '22CSP11': { type: ALLOCATION_RULES.LAB_2_TO_3, linkedTheoryCourseCode: '22CSC17' },
   '22CSP12': { type: ALLOCATION_RULES.LAB_2_TO_3, linkedTheoryCourseCode: '22CSC18' },
 };
-
-/**
- * Normalizes institutional department representations.
- */
-function normalizeDepartment(dept) {
-  if (!dept) return '';
-  const s = String(dept).toUpperCase();
-  if (s.includes('COMPUTER SCIENCE') || s.includes('CSE')) return 'CSE';
-  if (s.includes('ELECTRONICS') || s.includes('ECE')) return 'ECE';
-  if (s.includes('MECHANICAL') || s.includes('MECH')) return 'MECH';
-  if (s.includes('CIVIL')) return 'CIVIL';
-  if (s.includes('ELECTRICAL') || s.includes('EEE')) return 'EEE';
-  if (s.includes('INFORMATION') || s.includes('IT')) return 'IT';
-  if (s.includes('SCIENCE & HUMANITIES') || s.includes('H&S')) return 'H&S';
-  if (s.includes('MATH') || s.includes('MATHEMATICS')) return 'MATHEMATICS';
-  if (s.includes('ENGLISH')) return 'ENGLISH';
-  return s.trim();
-}
 
 /**
  * Resolves the linked theory course code for a given laboratory course.

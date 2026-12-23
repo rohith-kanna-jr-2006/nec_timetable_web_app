@@ -4,6 +4,129 @@ const TimetableSession = require('../models/TimetableSession');
 const { R22_CSE_CURRICULUM_COURSES } = require('../data/r22CurriculumMaster');
 
 /**
+ * Non-curriculum institutional activity pseudo-courses.
+ * Kept separate from R22_CSE_CURRICULUM_COURSES so the official 109-course
+ * R22 UG curriculum dataset remains unchanged.
+ */
+const ACTIVITY_PSEUDO_COURSES = [
+  {
+    courseCode: 'TUTORIAL',
+    courseName: 'Tutorial',
+    courseType: 'OTHERS',
+    category: 'ACTIVITY',
+    credits: 0,
+    regulation: 'ACTIVITY',
+    programme: 'B.E. Computer Science and Engineering',
+    academicYear: '2024-25 onwards',
+    curriculumYear: '2024-25 onwards',
+    semester: 'All Semesters',
+    department: 'CSE',
+    prerequisite: '-',
+    contactPeriod: '-',
+    contactHours: 0,
+    L: 0,
+    T: 0,
+    P: 0,
+    totalPeriod: 0,
+    isLab: false,
+    isR22UG: false,
+    isActive: true,
+  },
+  {
+    courseCode: 'SD',
+    courseName: 'Skill Development',
+    courseType: 'OTHERS',
+    category: 'ACTIVITY',
+    credits: 0,
+    regulation: 'ACTIVITY',
+    programme: 'B.E. Computer Science and Engineering',
+    academicYear: '2024-25 onwards',
+    curriculumYear: '2024-25 onwards',
+    semester: 'All Semesters',
+    department: 'CSE',
+    prerequisite: '-',
+    contactPeriod: '-',
+    contactHours: 0,
+    L: 0,
+    T: 0,
+    P: 0,
+    totalPeriod: 0,
+    isLab: false,
+    isR22UG: false,
+    isActive: true,
+  },
+  {
+    courseCode: 'NPTEL',
+    courseName: 'NPTEL Online Course / Library',
+    courseType: 'OTHERS',
+    category: 'ACTIVITY',
+    credits: 0,
+    regulation: 'ACTIVITY',
+    programme: 'B.E. Computer Science and Engineering',
+    academicYear: '2024-25 onwards',
+    curriculumYear: '2024-25 onwards',
+    semester: 'All Semesters',
+    department: 'CSE',
+    prerequisite: '-',
+    contactPeriod: '-',
+    contactHours: 0,
+    L: 0,
+    T: 0,
+    P: 0,
+    totalPeriod: 0,
+    isLab: false,
+    isR22UG: false,
+    isActive: true,
+  },
+  {
+    courseCode: 'PBL',
+    courseName: 'Project Based Learning',
+    courseType: 'OTHERS',
+    category: 'ACTIVITY',
+    credits: 0,
+    regulation: 'ACTIVITY',
+    programme: 'B.E. Computer Science and Engineering',
+    academicYear: '2024-25 onwards',
+    curriculumYear: '2024-25 onwards',
+    semester: 'All Semesters',
+    department: 'CSE',
+    prerequisite: '-',
+    contactPeriod: '-',
+    contactHours: 0,
+    L: 0,
+    T: 0,
+    P: 0,
+    totalPeriod: 0,
+    isLab: false,
+    isR22UG: false,
+    isActive: true,
+  },
+  {
+    courseCode: 'HAP',
+    courseName: 'Honours / Additional Practice',
+    courseType: 'OTHERS',
+    category: 'ACTIVITY',
+    credits: 0,
+    regulation: 'ACTIVITY',
+    programme: 'B.E. Computer Science and Engineering',
+    academicYear: '2024-25 onwards',
+    curriculumYear: '2024-25 onwards',
+    semester: 'All Semesters',
+    department: 'CSE',
+    prerequisite: '-',
+    contactPeriod: '-',
+    contactHours: 0,
+    L: 0,
+    T: 0,
+    P: 0,
+    totalPeriod: 0,
+    isLab: false,
+    isR22UG: false,
+    isActive: true,
+  },
+];
+
+/**
  * Normalizes course references across dependent collections
  */
 async function migrateDependentReferences() {
@@ -163,6 +286,17 @@ async function seedCourses() {
 
   await Course.bulkWrite(pgBulkOps);
 
+  console.log(`[Seed] Upserting ${ACTIVITY_PSEUDO_COURSES.length} activity pseudo-courses...`);
+  const activityBulkOps = ACTIVITY_PSEUDO_COURSES.map((activityCourse) => ({
+    updateOne: {
+      filter: { courseCode: activityCourse.courseCode },
+      update: { $set: activityCourse },
+      upsert: true,
+    },
+  }));
+
+  await Course.bulkWrite(activityBulkOps);
+
   // 3. Remove obsolete mock course records (e.g. 26CSC01, 26CSP01) that have been cleanly remapped
   const obsoleteCodes = ['26CSC01', '26CSP01'];
   const removedResult = await Course.deleteMany({ courseCode: { $in: obsoleteCodes } });
@@ -172,15 +306,21 @@ async function seedCourses() {
 
   const totalCourses = await Course.countDocuments({ isActive: true });
   const r22UgCount = await Course.countDocuments({ isR22UG: true, isActive: true });
-  const pgCount = await Course.countDocuments({ isR22UG: false, isActive: true });
+  const pgCount = await Course.countDocuments({
+    isR22UG: false,
+    category: { $ne: 'ACTIVITY' },
+    isActive: true,
+  });
+  const activityCount = await Course.countDocuments({ category: 'ACTIVITY', isActive: true });
 
   console.log(`[Seed] Successfully seeded and verified courses:`);
   console.log(`  - Total Active Courses: ${totalCourses}`);
   console.log(`  - Official R22 CSE UG Curriculum Courses: ${r22UgCount} (Expected: 109)`);
   console.log(`  - Preserved PG Workload Courses: ${pgCount} (Expected: 10)`);
+  console.log(`  - Activity Pseudo-Courses: ${activityCount} (Expected: 5)`);
 
-  return { totalCourses, r22UgCount, pgCount };
+  return { totalCourses, r22UgCount, pgCount, activityCount };
 }
 
-module.exports = { seedCourses };
+module.exports = { seedCourses, ACTIVITY_PSEUDO_COURSES };
 

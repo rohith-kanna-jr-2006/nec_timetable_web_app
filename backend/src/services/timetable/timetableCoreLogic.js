@@ -27,6 +27,8 @@ const {
   isAfternoonBlock,
   isAfternoonLabBlock,
   getValidLabBlocksForDay,
+  expandSessionsToSlots,
+  getEndPeriod,
 } = require('./timetableGrid');
 const { rankCandidates } = require('./candidateScorer');
 const SeededRandom = require('./seededRandom');
@@ -606,9 +608,13 @@ function validateTimetable(sessions, options = {}) {
     };
   }
 
+  // Expand block-level sessions (duration > 1) so validation works uniformly
+  // on both canonical block docs and legacy per-period docs.
+  const slotSessions = expandSessionsToSlots(sessions, periods);
+
   // 1. Period Count Completeness
   const countByCourse = new Map();
-  sessions.forEach((s) => {
+  slotSessions.forEach((s) => {
     countByCourse.set(s.courseCode, (countByCourse.get(s.courseCode) || 0) + 1);
   });
 
@@ -625,7 +631,7 @@ function validateTimetable(sessions, options = {}) {
 
   // 2. Class conflict & unique period assignment (no class has two subjects in one period)
   const classOccupancy = new Map();
-  for (const s of sessions) {
+  for (const s of slotSessions) {
     const key = `${s.day}_${s.period}`;
     if (classOccupancy.has(key)) {
       const existing = classOccupancy.get(key);
@@ -644,7 +650,7 @@ function validateTimetable(sessions, options = {}) {
 
   // 3. Faculty Conflict Check (critical: within timetable & against external classes)
   const facultyOccupancy = new Map();
-  for (const s of sessions) {
+  for (const s of slotSessions) {
     const fids = [s.facultyId, ...(s.facultyAssignments || []).map((a) => a.facultyId)].filter(Boolean);
 
     for (const fid of fids) {
@@ -752,7 +758,7 @@ function validateTimetable(sessions, options = {}) {
 
   // 6. Laboratory Duration Continuity & Break Crossing (NEC Rule: LAB may cross lunch)
   const labSessionsByCourseDay = new Map();
-  sessions.filter((s) => s.sessionType === 'LAB').forEach((s) => {
+  slotSessions.filter((s) => s.sessionType === 'LAB').forEach((s) => {
     const key = `${s.courseCode}_${s.day}`;
     if (!labSessionsByCourseDay.has(key)) labSessionsByCourseDay.set(key, []);
     labSessionsByCourseDay.get(key).push(s);
@@ -868,7 +874,7 @@ function generateFacultyTimetable(sessions = [], facultyId) {
       day: s.day,
       period: s.period,
       startPeriod: s.period,
-      endPeriod: s.period,
+      endPeriod: s.endPeriod || getEndPeriod(s.period, s.duration || 1),
       room: s.room || (s.sessionType === 'LAB' ? 'Systems Lab' : 'LH-101'),
       duration: s.duration || 1,
     }))
@@ -913,7 +919,7 @@ function generateClassTimetable(sessions = [], academicContextId = null) {
       day: s.day,
       period: s.period,
       startPeriod: s.period,
-      endPeriod: s.period,
+      endPeriod: s.endPeriod || getEndPeriod(s.period, s.duration || 1),
       room: s.room || (s.sessionType === 'LAB' ? 'Systems Lab' : 'LH-101'),
       duration: s.duration || 1,
     }))

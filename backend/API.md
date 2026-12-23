@@ -668,6 +668,7 @@ cannot override them.
   | `VERSION_LOCKED` | 409 | Target version is `PUBLISHED` / `APPROVED` |
   | `TIMETABLE_VERSION_CONTEXT_MISMATCH` | 409 | Version belongs to a different context |
   | `UNSATISFIABLE_CONSTRAINTS` | 409 | No valid timetable exists. `diagnostics.failureReason` names the blocking course. |
+  | `CAPACITY_EXCEEDED` | 409 | Required or generated period slots (`SUM(session.duration)`) exceed the 35-period weekly capacity. |
   | `DATABASE_UNAVAILABLE` | 503 | Database unreachable; the request was not processed |
 
 > A failed run never leaves a `GENERATED` version behind, and a mutating request
@@ -687,7 +688,49 @@ Single timetable version, shaped for review screens (Phase 5).
   `versionLabel`, `generatedBy`, `submittedBy`, `submittedAt`, `approvedBy`,
   `approvedAt`, `publishedAt`, `rejectionReason`, `hardConflicts`,
   `totalScheduledPeriods`, `editable`, `createdAt`, `updatedAt`.
+- **`totalScheduledPeriods` semantics**: Represents the **total occupied period slots**
+  calculated as `SUM(session.duration)` across all `TimetableSession` blocks belonging
+  to the version (not merely the session document count). A 4-period LAB block stored
+  as a single document with `period: "P4"` and `duration: 4` contributes `4` to
+  `totalScheduledPeriods`. `createSession` increments by `duration`, `deleteSession`
+  decrements by `duration` (clamped to `>= 0`), and both solver generation flows
+  compute it from `SUM(duration)`.
+- **Audit / backfill**: `node backend/src/migrations/auditAndFixVersionPeriods.js`
+  (read-only dry run) and `--apply` (syncs `totalScheduledPeriods` without deleting
+  any session history).
 - **Errors**: `404 VERSION_NOT_FOUND` for an unknown version.
+
+### `GET /api/timetable/period-cap/:academicContextId`
+Read-only weekly 35-period capacity status for an academic context and optional timetable version.
+- **Access**: Authenticated `TC`, `AC` (legacy), `HOD`, `ADMIN`. (`401` unauthenticated, `403` for `FACULTY`.)
+- **Query Params**: `versionId` (optional). When omitted, selects the latest version anchored to `academicContextId`; if no version exists, returns `0/35` with `timetableVersionId: null`.
+- **Success Response (`HTTP 200`)**:
+  ```json
+  {
+    "success": true,
+    "data": {
+      "academicContextId": "66f7...",
+      "timetableVersionId": "66f8...",
+      "status": "DRAFT",
+      "capacity": 35,
+      "scheduledPeriodSlots": 7,
+      "remainingPeriodSlots": 28,
+      "isAtCapacity": false,
+      "isOverCapacity": false,
+      "sessionCount": 4,
+      "breakdown": {
+        "bySessionType": { "THEORY": 3, "LAB": 4 },
+        "byDay": { "MON": 7 }
+      }
+    }
+  }
+  ```
+- **Error Codes**:
+  - `401 UNAUTHORIZED`: Missing or invalid Bearer token.
+  - `403 FORBIDDEN`: Role not permitted.
+  - `404 NOT_FOUND`: Academic context not found.
+  - `404 VERSION_NOT_FOUND`: Supplied `versionId` not found.
+  - `409 TIMETABLE_VERSION_CONTEXT_MISMATCH`: Supplied `versionId` does not belong to `academicContextId`.
 
 ### `POST /api/timetable/version`
 Create candidate timetable version.
@@ -896,11 +939,23 @@ Automatic timetable solver invoking the Constraint Satisfaction & Optimization P
   - `409 HOD_FACULTY_MISMATCH`: Requested faculty does not match authoritative HOD allocated faculty.
   - `409 COURSE_SEMESTER_MISMATCH`: Course belongs to a different curriculum semester than the selected cohort.
   - `409 UNSATISFIABLE_CONSTRAINTS`: No conflict-free timetable exists within the active constraints.
+  - `409 CAPACITY_EXCEEDED`: Required or generated period slots (`SUM(session.duration)`) exceed the 35-period weekly capacity.
   - `409 SEARCH_LIMIT_REACHED`: Search nodes or backtracks limit reached before finding complete solution.
 
 ### `POST /api/timetable/session`
-Create scheduled slot (`day`, `period`, `room`, `courseCode`, `facultyId`).
-- Checks for hard conflicts: returns 409 if faculty is already busy at that slot.
+Create a scheduled session block (`day`, `period`, `duration`, `room`, `courseCode`, `facultyId`, `sessionType`).
+- **Canonical block representation**: One `TimetableSession` document represents one contiguous session block. For example, a 4-period LAB from P4 through P7 is stored as `period: "P4"`, `duration: 4`.
+- **Input validation (`400 VALIDATION_ERROR`)**:
+  - `period` must be one of `P1`–`P7`.
+  - `duration` (optional, default `1`) must be an integer between `1` and `7`.
+  - The span `[period .. period + duration - 1]` must not extend beyond `P7`.
+- **Capacity check (`409 CAPACITY_EXCEEDED`)**:
+  - Computes `scheduledPeriodSlots = SUM(session.duration)` for the version/context.
+  - Rejects creation when `scheduledPeriodSlots + duration > 35`, with `details: { capacity: 35, scheduledPeriodSlots, requestedDuration, remainingPeriodSlots }`.
+- **Overlap & duplicate checks (`409`)**:
+  - Expands each session's occupied period range on the same `day` and rejects overlapping class slots (`CLASS_TIME_CONFLICT`), exact duplicates (`DUPLICATE_SESSION`), and overlapping faculty slots across all assigned `facultyAssignments[]` (`FACULTY_TIME_CONFLICT`).
+  - Example: a LAB occupying `MON P4` (`duration: 4`) blocks any session occupying `MON P5`, `P6`, or `P7`.
+- **Version counter**: Increments `TimetableVersion.totalScheduledPeriods` by `duration`. (`DELETE /api/timetable/session/:id` decrements by `duration`, clamped at `0`.)
 
 ---
 

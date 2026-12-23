@@ -17,6 +17,7 @@ const SeededRandom = require('./seededRandom');
 const { forwardCheckAndOrderMRV } = require('./forwardChecker');
 const { rankCandidates } = require('./candidateScorer');
 const { validateGeneratedSchedule } = require('./timetableValidator');
+const { WEEKLY_PERIOD_CAPACITY, sumSessionDurations } = require('./timetableGrid');
 
 class SearchLimitError extends Error {
   constructor(message, code = 'SEARCH_LIMIT_REACHED', details = {}) {
@@ -122,22 +123,30 @@ async function solveTimetable(problemSpec, options = {}) {
               },
             ];
 
-      for (const p of cand.periods) {
-        sessions.push({
-          timetableVersionId: version ? version._id : null,
-          academicContextId: context ? context._id : null,
-          courseCode: cand.courseCode,
-          courseName: cand.courseName || '',
-          facultyId: cand.facultyId || facultyList[0]?.facultyId,
-          facultyName: cand.facultyName || facultyList[0]?.facultyName || '',
-          facultyAssignments: facultyList,
-          day: cand.day,
-          period: p,
-          room: cand.room || (cand.isLab ? 'Systems Lab' : 'LH-101'),
-          sessionType: cand.isLab ? 'LAB' : (cand.sessionType || 'THEORY'),
-          duration: cand.duration || 1,
-        });
-      }
+      const periods = Array.isArray(cand.periods) && cand.periods.length > 0
+        ? cand.periods
+        : [cand.period].filter(Boolean);
+
+      if (periods.length === 0) continue;
+
+      // Canonical block representation: ONE TimetableSession document per block.
+      // A 4-period lab on P4-P7 is stored as { period: 'P4', duration: 4 }.
+      sessions.push({
+        timetableVersionId: version ? version._id : null,
+        academicContextId: context ? context._id : null,
+        courseCode: cand.courseCode,
+        courseName: cand.courseName || '',
+        facultyId: cand.facultyId || facultyList[0]?.facultyId,
+        facultyName: cand.facultyName || facultyList[0]?.facultyName || '',
+        facultyAssignments: facultyList,
+        day: cand.day,
+        period: periods[0],
+        startPeriod: periods[0],
+        endPeriod: periods[periods.length - 1],
+        room: cand.room || (cand.isLab ? 'Systems Lab' : 'LH-101'),
+        sessionType: cand.isLab ? 'LAB' : (cand.sessionType || 'THEORY'),
+        duration: cand.duration || periods.length || 1,
+      });
     }
     return sessions;
   }
@@ -277,16 +286,58 @@ async function solveTimetable(problemSpec, options = {}) {
   }
 
   try {
+    // Reject configurations whose total required periods exceed the 35-period weekly cap.
+    // Smaller synthetic test grids (e.g. 1x1) remain handled by backtrackSearch as UNSATISFIABLE_CONSTRAINTS.
+    const requiredTotalPeriods = allVariables.reduce(
+      (sum, v) => sum + (typeof v.duration === 'number' && v.duration > 0 ? v.duration : 1),
+      0
+    );
+    const capacity = WEEKLY_PERIOD_CAPACITY;
+
+    if (requiredTotalPeriods > capacity) {
+      metrics.durationMs = Date.now() - startTime;
+      return {
+        success: false,
+        code: 'CAPACITY_EXCEEDED',
+        message: `Required period slots (${requiredTotalPeriods}) exceed weekly capacity (${capacity}).`,
+        metrics,
+        diagnostics: {
+          status: 'FAILED',
+          reason: 'Weekly period capacity exceeded.',
+          capacity,
+          scheduledPeriodSlots: requiredTotalPeriods,
+          remainingPeriodSlots: 0,
+        },
+      };
+    }
+
     const solved = backtrackSearch(allVariables);
     metrics.durationMs = Date.now() - startTime;
 
     if (solved && bestSolution) {
+      const scheduledPeriodSlots = sumSessionDurations(bestSolution);
+      if (scheduledPeriodSlots > capacity) {
+        return {
+          success: false,
+          code: 'CAPACITY_EXCEEDED',
+          message: `Generated timetable (${scheduledPeriodSlots} periods) exceeds weekly capacity (${capacity}).`,
+          metrics,
+          diagnostics: {
+            status: 'FAILED',
+            reason: 'Weekly period capacity exceeded.',
+            capacity,
+            scheduledPeriodSlots,
+            remainingPeriodSlots: 0,
+          },
+        };
+      }
       return {
         success: true,
         generationSeed,
         timetableVersion: version,
         academicContext: context,
         sessionsCount: bestSolution.length,
+        scheduledPeriodSlots,
         sessions: bestSolution,
         metrics,
         diagnostics: {

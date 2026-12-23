@@ -14,6 +14,11 @@
  */
 
 const Course = require('../models/Course');
+const {
+  expandPeriodRange,
+  getEndPeriod,
+  sumSessionDurations,
+} = require('./timetable/timetableGrid');
 
 /** Working days / periods used to order a review grid deterministically. */
 const DAY_ORDER = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -61,6 +66,7 @@ function toReviewSession(session, courseNameMap) {
     day: session.day,
     period: session.period,
     duration: session.duration === undefined ? 1 : session.duration,
+    endPeriod: session.endPeriod || getEndPeriod(session.period, session.duration === undefined ? 1 : session.duration),
     room: session.room || null,
     // Primary instructor (single-instructor convenience field).
     facultyId: session.facultyId,
@@ -122,27 +128,30 @@ function buildReviewSummary(sessions) {
   for (const s of list) {
     if (s.courseCode) courseCodes.add(s.courseCode);
 
-    const slotKey = `${s.day}_${s.period}`;
-    if (classSlots.has(slotKey)) conflictCount += 1;
-    classSlots.add(slotKey);
-
+    const occupiedPeriods = expandPeriodRange(s.period, s.duration || 1) || [s.period];
     const instructors =
       s.facultyAssignments && s.facultyAssignments.length > 0
         ? s.facultyAssignments.map((a) => a.facultyId)
         : [s.facultyId];
 
-    for (const fid of instructors.filter(Boolean)) {
-      facultyIds.add(fid);
-      const facSlotKey = `${fid}_${slotKey}`;
-      if (facultySlots.has(facSlotKey)) conflictCount += 1;
-      facultySlots.add(facSlotKey);
+    for (const p of occupiedPeriods) {
+      const slotKey = `${s.day}_${p}`;
+      if (classSlots.has(slotKey)) conflictCount += 1;
+      classSlots.add(slotKey);
+
+      for (const fid of instructors.filter(Boolean)) {
+        facultyIds.add(fid);
+        const facSlotKey = `${fid}_${slotKey}`;
+        if (facultySlots.has(facSlotKey)) conflictCount += 1;
+        facultySlots.add(facSlotKey);
+      }
     }
   }
 
   return {
     courseCount: courseCodes.size,
     sessionCount: list.length,
-    scheduledPeriods: list.length,
+    scheduledPeriods: sumSessionDurations(list),
     conflictCount,
     facultyCount: facultyIds.size,
   };

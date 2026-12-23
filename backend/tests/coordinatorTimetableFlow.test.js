@@ -617,7 +617,7 @@ async function runCoordinatorTimetableFlowTests() {
     // ------------------------------------------------------------
     console.log('\n--- TEST 22: R22 Course & Context Integrity ---');
     const totalCourses = await Course.countDocuments({ isActive: true });
-    assert(totalCourses === 119, `Total active courses count remains exactly 119 (got: ${totalCourses})`);
+    assert(totalCourses === 124, `Total active courses count remains exactly 124 (109 UG + 10 PG + 5 ACTIVITY) (got: ${totalCourses})`);
 
     const r22UgCourses = await Course.countDocuments({ isR22UG: true, regulation: 'R22' });
     assert(r22UgCourses === 109, `R22 UG courses count remains exactly 109 (got: ${r22UgCourses})`);

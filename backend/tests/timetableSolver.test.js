@@ -812,13 +812,14 @@ async function runTimetableSolverTests() {
     );
 
     assert(solveResult.success === true, 'Timetable generation returned SUCCESS');
-    assert(solveResult.sessionsCreated === 12, `Exactly 12 sessions persisted in DB (got: ${solveResult.sessionsCreated})`);
+    assert(solveResult.sessionsCreated === 9, `Exactly 9 session blocks persisted in DB (8 theory + 1 lab block = 12 periods) (got: ${solveResult.sessionsCreated})`);
+    assert(solveResult.scheduledPeriodSlots === 12, `Total scheduledPeriodSlots equals 12 (got: ${solveResult.scheduledPeriodSlots})`);
     
     const dbSessions = await TimetableSession.find({
       academicContextId: ctxIII_A._id,
       timetableVersionId: solveResult.timetableVersion._id,
     });
-    assert(dbSessions.length === 12, 'Persisted DB sessions count strictly matches generation output');
+    assert(dbSessions.length === 9, 'Persisted DB session block count strictly matches generation output');
 
     // ------------------------------------------------------------
     // TEST 29: Class timetable derivation and faculty timetable derivation come from the same TimetableSession dataset
@@ -827,7 +828,7 @@ async function runTimetableSolverTests() {
     const classSchedule = await getClassSchedule(ctxIII_A._id, solveResult.timetableVersion._id);
     const facSchedule = await getFacultySchedule('FWL-04', solveResult.timetableVersion._id);
 
-    assert(classSchedule.length === 12, 'Class timetable derived directly from TimetableSession');
+    assert(classSchedule.length === 9, 'Class timetable derived directly from TimetableSession (9 blocks = 12 periods)');
     assert(facSchedule.length === 4, 'Faculty timetable derived directly from TimetableSession for FWL-04');
     
     // Check that faculty session is an exact reference to one of the class sessions
@@ -1032,7 +1033,8 @@ async function runTimetableSolverTests() {
     assert(apiRes.statusCode === 201, `POST /api/timetable/solve returned HTTP 201 (got: ${apiRes.statusCode})`);
     assert(apiRes.body.success === true, 'API response success is true');
     assert(apiRes.body.data.generationSeed === 445566, 'API returns assigned generation seed');
-    assert(apiRes.body.data.sessionsCreated === 8, 'API created 8 total sessions (4 theory + 4 lab)');
+    assert(apiRes.body.data.sessionsCreated === 5, 'API created 5 session blocks (4 theory + 1 lab block = 8 period slots)');
+    assert(apiRes.body.data.scheduledPeriodSlots === 8, 'API reports 8 total scheduledPeriodSlots (4 theory + 4 lab)');
 
   } catch (err) {
     console.error('Test Suite Exception:', err);

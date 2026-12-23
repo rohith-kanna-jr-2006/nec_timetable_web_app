@@ -10,9 +10,158 @@
 
 const DEFAULT_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI'];
 const DEFAULT_PERIODS = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7'];
+const WEEKLY_PERIOD_CAPACITY = DEFAULT_DAYS.length * DEFAULT_PERIODS.length; // 35
 
 const MORNING_PERIODS = ['P1', 'P2', 'P3', 'P4'];
 const AFTERNOON_PERIODS = ['P5', 'P6', 'P7'];
+
+/**
+ * Parses a period token such as 'P1'..'P7' into its 1-based integer index.
+ * Returns null when invalid.
+ */
+function parsePeriodNumber(period, allPeriods = DEFAULT_PERIODS) {
+  if (typeof period !== 'string') return null;
+  const normalized = period.trim().toUpperCase();
+  const idx = allPeriods.indexOf(normalized);
+  return idx === -1 ? null : idx + 1;
+}
+
+/**
+ * Normalizes a period token to uppercase trimmed string (e.g. 'p4' -> 'P4').
+ */
+function normalizePeriod(period) {
+  if (typeof period !== 'string') return '';
+  return period.trim().toUpperCase();
+}
+
+/**
+ * Returns true when duration is an integer between 1 and allPeriods.length (default 7).
+ */
+function isValidDuration(duration, allPeriods = DEFAULT_PERIODS) {
+  return (
+    typeof duration === 'number' &&
+    Number.isInteger(duration) &&
+    duration >= 1 &&
+    duration <= allPeriods.length
+  );
+}
+
+/**
+ * Expands a starting period + duration into the exact list of occupied period labels.
+ * Example: expandPeriodRange('P4', 4) -> ['P4', 'P5', 'P6', 'P7']
+ * Returns null when period is invalid, duration is not an integer 1..7, or span exceeds P7.
+ */
+function expandPeriodRange(period, duration = 1, allPeriods = DEFAULT_PERIODS) {
+  const startNum = parsePeriodNumber(period, allPeriods);
+  const dur = duration === undefined || duration === null ? 1 : duration;
+  if (startNum === null || !isValidDuration(dur, allPeriods)) {
+    return null;
+  }
+  const endNum = startNum + dur - 1;
+  if (endNum > allPeriods.length) {
+    return null;
+  }
+  return allPeriods.slice(startNum - 1, endNum);
+}
+
+/**
+ * Returns the ending period token for a starting period + duration.
+ */
+function getEndPeriod(period, duration = 1, allPeriods = DEFAULT_PERIODS) {
+  const range = expandPeriodRange(period, duration, allPeriods);
+  if (!range || range.length === 0) return normalizePeriod(period);
+  return range[range.length - 1];
+}
+
+/**
+ * Returns the overlapping period labels between two session spans (empty array if disjoint).
+ */
+function getOverlappingPeriods(periodA, durationA = 1, periodB, durationB = 1, allPeriods = DEFAULT_PERIODS) {
+  const rangeA = expandPeriodRange(periodA, durationA, allPeriods);
+  const rangeB = expandPeriodRange(periodB, durationB, allPeriods);
+  if (!rangeA || !rangeB) {
+    // Fallback to exact string equality if legacy/unparseable period exists
+    const normA = normalizePeriod(periodA);
+    const normB = normalizePeriod(periodB);
+    return normA && normA === normB ? [normA] : [];
+  }
+  const setB = new Set(rangeB);
+  return rangeA.filter((p) => setB.has(p));
+}
+
+/**
+ * Returns true if two session spans overlap on at least one period.
+ */
+function periodsOverlap(periodA, durationA = 1, periodB, durationB = 1, allPeriods = DEFAULT_PERIODS) {
+  return getOverlappingPeriods(periodA, durationA, periodB, durationB, allPeriods).length > 0;
+}
+
+/**
+ * Expands block-level TimetableSession records (duration >= 1) into one
+ * virtual entry per occupied period slot.
+ *
+ * Backward compatibility:
+ *   Legacy fixtures sometimes supply N per-period rows for the same
+ *   (courseCode, day, sessionType) that each repeat duration = N (for example,
+ *   four separate LAB rows P4..P7 each with duration: 4). Those groups are
+ *   already expanded and are passed through 1:1 instead of being double-expanded.
+ */
+function expandSessionsToSlots(sessions = [], allPeriods = DEFAULT_PERIODS) {
+  const list = Array.isArray(sessions) ? sessions : [];
+
+  // Count distinct periods per (courseCode, day, sessionType, duration) to spot legacy rows.
+  const legacyGroupCounts = new Map();
+  for (const s of list) {
+    const dur = typeof s?.duration === 'number' && s.duration > 1 ? s.duration : 1;
+    if (dur > 1) {
+      const key = `${s.courseCode}_${s.day}_${s.sessionType || 'THEORY'}_${dur}`;
+      if (!legacyGroupCounts.has(key)) legacyGroupCounts.set(key, new Set());
+      legacyGroupCounts.get(key).add(normalizePeriod(s.period));
+    }
+  }
+
+  const expanded = [];
+  for (const s of list) {
+    const dur = typeof s?.duration === 'number' && s.duration >= 1 ? s.duration : 1;
+    if (dur > 1) {
+      const key = `${s.courseCode}_${s.day}_${s.sessionType || 'THEORY'}_${dur}`;
+      const distinctPeriods = legacyGroupCounts.get(key);
+      if (distinctPeriods && distinctPeriods.size > 1) {
+        // Legacy per-period rows that already carry full block duration on each row
+        expanded.push({ ...s, duration: 1 });
+        continue;
+      }
+    }
+
+    const range = expandPeriodRange(s.period, dur, allPeriods);
+    if (!range) {
+      expanded.push(s);
+      continue;
+    }
+    for (const p of range) {
+      expanded.push({
+        ...s,
+        startPeriod: range[0],
+        endPeriod: range[range.length - 1],
+        period: p,
+        duration: 1,
+      });
+    }
+  }
+  return expanded;
+}
+
+/**
+ * Sums authoritative period duration across session documents.
+ */
+function sumSessionDurations(sessions = []) {
+  return (sessions || []).reduce((sum, s) => {
+    const dur = typeof s?.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
+      ? s.duration
+      : 1;
+    return sum + dur;
+  }, 0);
+}
 
 // Break definitions: lunch interval is between P4 and P5
 // NOTE: crossesBreak() is used for THEORY validation only.
@@ -132,9 +281,19 @@ function getValidLabBlocksForDay(day, blockSize, allPeriods = DEFAULT_PERIODS) {
 module.exports = {
   DEFAULT_DAYS,
   DEFAULT_PERIODS,
+  WEEKLY_PERIOD_CAPACITY,
   MORNING_PERIODS,
   AFTERNOON_PERIODS,
   MAJOR_BREAKS,
+  parsePeriodNumber,
+  normalizePeriod,
+  isValidDuration,
+  expandPeriodRange,
+  getEndPeriod,
+  getOverlappingPeriods,
+  periodsOverlap,
+  expandSessionsToSlots,
+  sumSessionDurations,
   getPeriodIndex,
   isMorningBlock,
   isAfternoonBlock,

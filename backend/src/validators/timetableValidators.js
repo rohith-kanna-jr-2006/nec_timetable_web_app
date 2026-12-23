@@ -29,9 +29,16 @@ function validateTimetableVersion(req) {
   return errors;
 }
 
+const {
+  DEFAULT_PERIODS,
+  parsePeriodNumber,
+  isValidDuration,
+  expandPeriodRange,
+} = require('../services/timetable/timetableGrid');
+
 function validateTimetableSession(req) {
   const errors = [];
-  const { timetableVersionId, academicContextId, courseCode, facultyId, day, period } = req.body || {};
+  const { timetableVersionId, academicContextId, courseCode, facultyId, day, period, duration } = req.body || {};
 
   if (!timetableVersionId && !academicContextId) {
     errors.push('academicContextId or timetableVersionId is required');
@@ -50,8 +57,20 @@ function validateTimetableSession(req) {
     errors.push(`day must be one of: ${validDays.join(', ')}`);
   }
 
+  const periodNum = typeof period === 'string' ? parsePeriodNumber(period, DEFAULT_PERIODS) : null;
   if (!period || typeof period !== 'string' || !period.trim()) {
     errors.push('period is required');
+  } else if (periodNum === null) {
+    errors.push(`period must be one of: ${DEFAULT_PERIODS.join(', ')}`);
+  }
+
+  const resolvedDuration = duration === undefined || duration === null ? 1 : duration;
+  if (!isValidDuration(resolvedDuration, DEFAULT_PERIODS)) {
+    errors.push(`duration must be an integer between 1 and ${DEFAULT_PERIODS.length}`);
+  } else if (periodNum !== null && !expandPeriodRange(period, resolvedDuration, DEFAULT_PERIODS)) {
+    errors.push(
+      `Session starting at ${period.trim().toUpperCase()} with duration ${resolvedDuration} extends beyond ${DEFAULT_PERIODS[DEFAULT_PERIODS.length - 1]}`
+    );
   }
 
   return errors;

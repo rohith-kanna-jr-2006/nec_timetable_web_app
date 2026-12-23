@@ -12,7 +12,7 @@ const Course = require('../../models/Course');
 const Faculty = require('../../models/Faculty');
 const HODFacultyAllocation = require('../../models/HODFacultyAllocation');
 const FacultyAvailability = require('../../models/FacultyAvailability');
-const { DEFAULT_DAYS, DEFAULT_PERIODS } = require('./timetableGrid');
+const { DEFAULT_DAYS, DEFAULT_PERIODS, expandPeriodRange } = require('./timetableGrid');
 const { resolveSemesterForContext } = require('./semesterResolver');
 const { R22_ELECTIVE_SLOT_MAP } = require('../../data/r22CurriculumMaster');
 
@@ -486,14 +486,17 @@ async function buildSchedulingContext(input = {}) {
 
   otherSessions.forEach((s) => {
     const fids = [s.facultyId, ...(s.facultyAssignments || []).map((a) => a.facultyId)].filter(Boolean);
+    const occupied = expandPeriodRange(s.period, s.duration || 1) || [s.period];
     for (const fid of fids) {
       if (facultyIdsSet.has(fid)) {
-        const key = `${fid}_${s.day}_${s.period}`;
-        globalFacultyOccupancy.set(key, {
-          academicContextId: s.academicContextId,
-          courseCode: s.courseCode,
-          sessionType: s.sessionType,
-        });
+        for (const p of occupied) {
+          const key = `${fid}_${s.day}_${p}`;
+          globalFacultyOccupancy.set(key, {
+            academicContextId: s.academicContextId,
+            courseCode: s.courseCode,
+            sessionType: s.sessionType,
+          });
+        }
       }
     }
   });
@@ -517,8 +520,11 @@ async function buildSchedulingContext(input = {}) {
   if (gridConfig.preserveExistingSpecialSessions) {
     existingClassSessions.forEach((s) => {
       if (preserveSessionTypes.includes(s.sessionType)) {
-        existingClassOccupancy.set(`${s.day}_${s.period}`, s);
-        globalFacultyOccupancy.set(`${s.facultyId}_${s.day}_${s.period}`, s);
+        const occupied = expandPeriodRange(s.period, s.duration || 1) || [s.period];
+        for (const p of occupied) {
+          existingClassOccupancy.set(`${s.day}_${p}`, s);
+          globalFacultyOccupancy.set(`${s.facultyId}_${s.day}_${p}`, s);
+        }
       }
     });
   }
@@ -944,14 +950,17 @@ async function buildSchedulingContextFromDesign(input = {}) {
 
   otherSessions.forEach((s) => {
     const fids = [s.facultyId, ...(s.facultyAssignments || []).map((a) => a.facultyId)].filter(Boolean);
+    const occupied = expandPeriodRange(s.period, s.duration || 1) || [s.period];
     for (const fid of fids) {
       if (facultyIdsSet.has(fid)) {
-        const key = `${fid}_${s.day}_${s.period}`;
-        globalFacultyOccupancy.set(key, {
-          academicContextId: s.academicContextId,
-          courseCode: s.courseCode,
-          sessionType: s.sessionType,
-        });
+        for (const p of occupied) {
+          const key = `${fid}_${s.day}_${p}`;
+          globalFacultyOccupancy.set(key, {
+            academicContextId: s.academicContextId,
+            courseCode: s.courseCode,
+            sessionType: s.sessionType,
+          });
+        }
       }
     }
   });
@@ -972,8 +981,11 @@ async function buildSchedulingContextFromDesign(input = {}) {
   if (gridConfig.preserveExistingSpecialSessions) {
     existingClassSessions.forEach((s) => {
       if (preserveSessionTypes.includes(s.sessionType)) {
-        existingClassOccupancy.set(`${s.day}_${s.period}`, s);
-        globalFacultyOccupancy.set(`${s.facultyId}_${s.day}_${s.period}`, s);
+        const occupied = expandPeriodRange(s.period, s.duration || 1) || [s.period];
+        for (const p of occupied) {
+          existingClassOccupancy.set(`${s.day}_${p}`, s);
+          globalFacultyOccupancy.set(`${s.facultyId}_${s.day}_${p}`, s);
+        }
       }
     });
   }

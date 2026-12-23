@@ -10,7 +10,15 @@ const {
   solveFromDesignContext,
   getFacultySchedule,
   getClassSchedule,
+  WEEKLY_PERIOD_CAPACITY,
+  buildPeriodCapSummary,
 } = require('../services/timetableService');
+const {
+  normalizePeriod,
+  expandPeriodRange,
+  getOverlappingPeriods,
+  sumSessionDurations,
+} = require('../services/timetable/timetableGrid');
 const { ConstraintBuilderError } = require('../services/timetable/constraintBuilder');
 const { getAcademicContextWorkflowStatus } = require('../services/contextStatusService');
 const { getTCTimetableDesignContext } = require('../services/tcDesignContextService');
@@ -882,54 +890,111 @@ async function createSession(req, res, next) {
       );
     }
 
-    // 5. Check Class / Cohort Conflict & Exact Duplicate Session
-    const classConflict = await TimetableSession.findOne({
-      timetableVersionId: finalVersionId,
-      academicContextId: finalContextId,
-      day,
-      period,
-    });
-
-    if (classConflict) {
-      if (
-        classConflict.courseCode === normalizedCourseCode &&
-        classConflict.facultyId === submittedFacultyId
-      ) {
-        return errorResponse(
-          res,
-          `Exact duplicate session already exists for course '${normalizedCourseCode}' on ${day} ${period}.`,
-          409,
-          'DUPLICATE_SESSION'
-        );
-      }
+    // 5. Normalize period & duration and enforce 35-period weekly capacity
+    const normalizedPeriod = normalizePeriod(period);
+    const requestedDuration = duration !== undefined && duration !== null ? duration : 1;
+    const requestedPeriods = expandPeriodRange(normalizedPeriod, requestedDuration);
+    if (!requestedPeriods) {
       return errorResponse(
         res,
-        `Class already has a session scheduled on ${day} during ${period} (${classConflict.courseCode}).`,
-        409,
-        'CLASS_TIME_CONFLICT'
+        `Invalid period/duration range: '${normalizedPeriod}' with duration ${requestedDuration} must stay within P1-P7.`,
+        400,
+        'VALIDATION_ERROR'
       );
     }
 
-    // 6. Check Faculty Slot Conflict (same faculty at same day + period across version)
+    const existingClassSessions = await TimetableSession.find({
+      timetableVersionId: finalVersionId,
+      academicContextId: finalContextId,
+    }).lean();
+
+    const scheduledPeriodSlots = sumSessionDurations(existingClassSessions);
+    if (scheduledPeriodSlots + requestedDuration > WEEKLY_PERIOD_CAPACITY) {
+      return errorResponse(
+        res,
+        `Adding this ${requestedDuration}-period session would exceed the weekly capacity of ${WEEKLY_PERIOD_CAPACITY} periods (currently ${scheduledPeriodSlots}/${WEEKLY_PERIOD_CAPACITY}).`,
+        409,
+        'CAPACITY_EXCEEDED',
+        {
+          capacity: WEEKLY_PERIOD_CAPACITY,
+          scheduledPeriodSlots,
+          requestedDuration,
+          remainingPeriodSlots: Math.max(0, WEEKLY_PERIOD_CAPACITY - scheduledPeriodSlots),
+        }
+      );
+    }
+
+    // 6. Check Class / Cohort Conflict (range overlap) & Exact Duplicate Session
+    const sameDayClassSessions = existingClassSessions.filter((s) => s.day === day);
+    for (const existing of sameDayClassSessions) {
+      const existingDur = typeof existing.duration === 'number' && existing.duration > 0 ? existing.duration : 1;
+      const overlap = getOverlappingPeriods(existing.period, existingDur, normalizedPeriod, requestedDuration);
+      if (overlap.length > 0) {
+        if (
+          existing.courseCode === normalizedCourseCode &&
+          existing.facultyId === submittedFacultyId &&
+          normalizePeriod(existing.period) === normalizedPeriod
+        ) {
+          return errorResponse(
+            res,
+            `Exact duplicate session already exists for course '${normalizedCourseCode}' on ${day} ${normalizedPeriod}.`,
+            409,
+            'DUPLICATE_SESSION',
+            { conflictingSessionId: existing._id, conflictingPeriods: overlap }
+          );
+        }
+        return errorResponse(
+          res,
+          `Class already has a session scheduled on ${day} overlapping ${overlap.join(', ')} (${existing.courseCode}).`,
+          409,
+          'CLASS_TIME_CONFLICT',
+          {
+            conflictingSessionId: existing._id,
+            conflictingCourseCode: existing.courseCode,
+            conflictingPeriods: overlap,
+            requestedPeriods,
+          }
+        );
+      }
+    }
+
+    // 7. Check Faculty Slot Conflict (range overlap across version)
     const facultyIdsToCheck = assignments.map((a) => a.facultyId).filter(Boolean);
     if (!facultyIdsToCheck.includes(submittedFacultyId)) {
       facultyIdsToCheck.push(submittedFacultyId);
     }
 
-    for (const fid of facultyIdsToCheck) {
-      const facultyConflict = await TimetableSession.findOne({
-        timetableVersionId: finalVersionId,
-        $or: [{ facultyId: fid }, { 'facultyAssignments.facultyId': fid }],
-        day,
-        period,
-      });
+    const sameDayFacultySessions = await TimetableSession.find({
+      timetableVersionId: finalVersionId,
+      day,
+      $or: [
+        { facultyId: { $in: facultyIdsToCheck } },
+        { 'facultyAssignments.facultyId': { $in: facultyIdsToCheck } },
+      ],
+    }).lean();
 
-      if (facultyConflict) {
+    for (const existing of sameDayFacultySessions) {
+      const existingDur = typeof existing.duration === 'number' && existing.duration > 0 ? existing.duration : 1;
+      const overlap = getOverlappingPeriods(existing.period, existingDur, normalizedPeriod, requestedDuration);
+      if (overlap.length === 0) continue;
+
+      const existingFacultyIds = new Set(
+        [existing.facultyId, ...(existing.facultyAssignments || []).map((a) => a.facultyId)].filter(Boolean)
+      );
+      const conflictingFaculty = facultyIdsToCheck.find((fid) => existingFacultyIds.has(fid));
+      if (conflictingFaculty) {
         return errorResponse(
           res,
-          `Faculty '${fid}' is already scheduled on ${day} during ${period}.`,
+          `Faculty '${conflictingFaculty}' is already scheduled on ${day} overlapping ${overlap.join(', ')}.`,
           409,
-          'FACULTY_TIME_CONFLICT'
+          'FACULTY_TIME_CONFLICT',
+          {
+            conflictingSessionId: existing._id,
+            facultyId: conflictingFaculty,
+            conflictingCourseCode: existing.courseCode,
+            conflictingPeriods: overlap,
+            requestedPeriods,
+          }
         );
       }
     }
@@ -950,16 +1015,23 @@ async function createSession(req, res, next) {
       facultyName: resolvedFacultyName || '',
       facultyAssignments: assignments,
       day,
-      period,
+      period: normalizedPeriod,
       room: room || null,
       sessionType: sessionType || authoritativeAllocation.allocationType || 'THEORY',
-      duration: duration || 1,
+      duration: requestedDuration,
     });
 
-    // Update session count on version
-    await TimetableVersion.findByIdAndUpdate(finalVersionId, {
-      $inc: { totalScheduledPeriods: 1 },
-    });
+    // Update version period counter by duration (self-heal if stored counter is negative/unset)
+    const currentCounter = typeof version.totalScheduledPeriods === 'number' ? version.totalScheduledPeriods : 0;
+    if (currentCounter < 0) {
+      await TimetableVersion.findByIdAndUpdate(finalVersionId, {
+        $set: { totalScheduledPeriods: scheduledPeriodSlots + requestedDuration },
+      });
+    } else {
+      await TimetableVersion.findByIdAndUpdate(finalVersionId, {
+        $inc: { totalScheduledPeriods: requestedDuration },
+      });
+    }
 
     return successResponse(res, session, 201);
   } catch (error) {
@@ -1003,8 +1075,16 @@ async function deleteSession(req, res, next) {
     await TimetableSession.findByIdAndDelete(req.params.id);
 
     if (owningVersion) {
+      const deletedDuration =
+        typeof existing.duration === 'number' && Number.isFinite(existing.duration) && existing.duration > 0
+          ? existing.duration
+          : 1;
+      const currentTotal =
+        typeof owningVersion.totalScheduledPeriods === 'number' ? owningVersion.totalScheduledPeriods : 0;
+      const nextTotal = Math.max(0, currentTotal - deletedDuration);
+
       await TimetableVersion.findByIdAndUpdate(owningVersion._id, {
-        $inc: { totalScheduledPeriods: -1 },
+        $set: { totalScheduledPeriods: nextTotal },
       });
     }
 
@@ -1160,6 +1240,72 @@ async function generateFromDesignContext(req, res, next) {
   }
 }
 
+/**
+ * Get 35-period weekly capacity status for an academic context (and optional version)
+ * GET /api/timetable/period-cap/:academicContextId?versionId=...
+ */
+async function getPeriodCap(req, res, next) {
+  try {
+    const { academicContextId } = req.params;
+    const { versionId } = req.query;
+
+    const context = await AcademicContext.findById(academicContextId);
+    if (!context) {
+      return errorResponse(res, 'Academic context not found', 404, 'NOT_FOUND');
+    }
+
+    let version = null;
+    if (versionId) {
+      version = await TimetableVersion.findById(versionId);
+      if (!version) {
+        return errorResponse(res, 'Timetable version not found', 404, 'VERSION_NOT_FOUND');
+      }
+      const versionOwnsContext = version.academicContextId
+        ? version.academicContextId.toString() === context._id.toString()
+        : await _versionBelongsToContext(version, context);
+      if (!versionOwnsContext) {
+        return errorResponse(
+          res,
+          `Timetable version '${versionId}' does not belong to academic context '${academicContextId}'.`,
+          409,
+          'TIMETABLE_VERSION_CONTEXT_MISMATCH'
+        );
+      }
+    } else {
+      // Pick the latest version anchored to this context (prefer active working or published)
+      version = await TimetableVersion.findOne({
+        academicContextId: context._id,
+        status: { $in: ['GENERATED', 'DRAFT', 'PENDING_HOD_APPROVAL', 'APPROVED', 'PUBLISHED', 'REJECTED'] },
+      }).sort({ updatedAt: -1, createdAt: -1 });
+    }
+
+    if (!version) {
+      return successResponse(res, {
+        academicContextId: context._id,
+        timetableVersionId: null,
+        status: null,
+        ...buildPeriodCapSummary([], WEEKLY_PERIOD_CAPACITY),
+      });
+    }
+
+    const sessions = await TimetableSession.find({
+      timetableVersionId: version._id,
+      academicContextId: context._id,
+    }).lean();
+
+    const summary = buildPeriodCapSummary(sessions, WEEKLY_PERIOD_CAPACITY);
+
+    return successResponse(res, {
+      academicContextId: context._id,
+      timetableVersionId: version._id,
+      status: version.status,
+      ...summary,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   getVersions,
   getVersionById,
@@ -1174,5 +1320,6 @@ module.exports = {
   deleteSession,
   solveTimetable,
   getDesignContext,
+  getPeriodCap,
   generateFromDesignContext,
 };

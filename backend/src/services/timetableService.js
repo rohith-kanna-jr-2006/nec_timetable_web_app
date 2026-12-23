@@ -14,6 +14,50 @@ const {
   generateFacultyTimetable,
   generateClassTimetable,
 } = require('./timetable/timetableCoreLogic');
+const {
+  WEEKLY_PERIOD_CAPACITY,
+  getEndPeriod,
+  sumSessionDurations,
+} = require('./timetable/timetableGrid');
+
+/**
+ * Computes weekly period-cap usage from persisted TimetableSession documents.
+ * Uses SUM(session.duration) against the canonical 35-period capacity.
+ */
+function buildPeriodCapSummary(sessions = [], capacity = WEEKLY_PERIOD_CAPACITY) {
+  const list = Array.isArray(sessions) ? sessions : [];
+  const bySessionType = {};
+  const byDay = {};
+  let scheduledPeriodSlots = 0;
+
+  for (const s of list) {
+    const dur = typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
+      ? s.duration
+      : 1;
+    scheduledPeriodSlots += dur;
+
+    const typeKey = s.sessionType || 'THEORY';
+    bySessionType[typeKey] = (bySessionType[typeKey] || 0) + dur;
+
+    const dayKey = s.day || 'UNKNOWN';
+    byDay[dayKey] = (byDay[dayKey] || 0) + dur;
+  }
+
+  const remainingPeriodSlots = Math.max(0, capacity - scheduledPeriodSlots);
+
+  return {
+    capacity,
+    scheduledPeriodSlots,
+    remainingPeriodSlots,
+    isAtCapacity: scheduledPeriodSlots >= capacity,
+    isOverCapacity: scheduledPeriodSlots > capacity,
+    sessionCount: list.length,
+    breakdown: {
+      bySessionType,
+      byDay,
+    },
+  };
+}
 
 const ALLOWED_TRANSITIONS = {
   NO_TIMETABLE: ['GENERATED', 'DRAFT'],
@@ -295,7 +339,29 @@ async function solveAndPersistTimetable(input, user = {}) {
     };
   }
 
-  // 3. Atomically persist generated sessions:
+  // 3. Enforce 35-period weekly cap before persisting generated sessions
+  const generatedPeriodSlots = sumSessionDurations(solution.sessions);
+  if (generatedPeriodSlots > WEEKLY_PERIOD_CAPACITY) {
+    return {
+      success: false,
+      code: 'CAPACITY_EXCEEDED',
+      message: `Generated timetable (${generatedPeriodSlots} period slots) exceeds the weekly capacity of ${WEEKLY_PERIOD_CAPACITY} periods.`,
+      academicContextId: context ? context._id : null,
+      timetableVersionId: version ? version._id : null,
+      status: version ? version.status : null,
+      sessionsCreated: 0,
+      scheduledPeriodSlots: 0,
+      sessions: [],
+      diagnostics: {
+        capacity: WEEKLY_PERIOD_CAPACITY,
+        scheduledPeriodSlots: generatedPeriodSlots,
+        remainingPeriodSlots: 0,
+      },
+      metrics: solution.metrics,
+    };
+  }
+
+  // 4. Atomically persist generated sessions:
   const sessionsToInsert = solution.sessions.map((s) => ({
     ...s,
     class: context ? `${context.year || ''} ${context.department || ''} ${context.section || ''}`.trim() : (s.class || 'Classroom'),
@@ -306,7 +372,7 @@ async function solveAndPersistTimetable(input, user = {}) {
     subjectType: s.sessionType || 'THEORY',
     faculty: s.facultyName || s.facultyId,
     startPeriod: s.period,
-    endPeriod: s.period,
+    endPeriod: s.endPeriod || getEndPeriod(s.period, s.duration || 1),
     timetableVersionId: version ? version._id : null,
     academicContextId: context ? context._id : null,
   }));
@@ -377,10 +443,11 @@ async function solveAndPersistTimetable(input, user = {}) {
     }
   } catch (_) {}
 
-  // Update TimetableVersion metadata
+  // Update TimetableVersion metadata using SUM(session.duration)
+  const totalPeriodSlots = sumSessionDurations(inserted);
   if (version) {
     version.status = 'GENERATED';
-    version.totalScheduledPeriods = inserted.length;
+    version.totalScheduledPeriods = totalPeriodSlots;
     version.hardConflicts = 0;
     version.generatedBy = user.name || user.email || 'Coordinator';
     if (mongoose.connection.readyState === 1) {
@@ -398,6 +465,7 @@ async function solveAndPersistTimetable(input, user = {}) {
     status: version ? version.status : 'GENERATED',
     generationSeed: solution.generationSeed,
     sessionsCreated: inserted.length,
+    scheduledPeriodSlots: totalPeriodSlots,
     sessions: inserted,
     assignments: inserted,
     metrics: solution.metrics,
@@ -608,7 +676,31 @@ async function solveFromDesignContext(input, user = {}) {
     };
   }
 
-  // 3. Persist sessions (identical to solveAndPersistTimetable)
+  // 3. Enforce 35-period weekly cap before persisting generated sessions
+  const generatedPeriodSlots = sumSessionDurations(solution.sessions);
+  if (generatedPeriodSlots > WEEKLY_PERIOD_CAPACITY) {
+    const rollback = await _discardVersionIfCreatedByThisRun(version, versionCreatedByThisRun);
+    return {
+      success: false,
+      code: 'CAPACITY_EXCEEDED',
+      message: `Generated timetable (${generatedPeriodSlots} period slots) exceeds the weekly capacity of ${WEEKLY_PERIOD_CAPACITY} periods.`,
+      academicContextId: context ? context._id : null,
+      timetableVersionId: rollback.keptVersionId,
+      status: rollback.keptStatus,
+      sessionsCreated: 0,
+      scheduledPeriodSlots: 0,
+      sessions: [],
+      diagnostics: {
+        capacity: WEEKLY_PERIOD_CAPACITY,
+        scheduledPeriodSlots: generatedPeriodSlots,
+        remainingPeriodSlots: 0,
+      },
+      metrics: solution.metrics,
+      designContext: _designContext,
+    };
+  }
+
+  // 4. Persist sessions (identical to solveAndPersistTimetable)
   const sessionsToInsert = solution.sessions.map((s) => ({
     ...s,
     class: context ? `${context.year || ''} ${context.department || ''} ${context.section || ''}`.trim() : (s.class || 'Classroom'),
@@ -619,7 +711,7 @@ async function solveFromDesignContext(input, user = {}) {
     subjectType: s.sessionType || 'THEORY',
     faculty: s.facultyName || s.facultyId,
     startPeriod: s.period,
-    endPeriod: s.period,
+    endPeriod: s.endPeriod || getEndPeriod(s.period, s.duration || 1),
     timetableVersionId: version ? version._id : null,
     academicContextId: context ? context._id : null,
   }));
@@ -666,10 +758,11 @@ async function solveFromDesignContext(input, user = {}) {
     }
   }
 
-  // Update version metadata
+  // Update version metadata using SUM(session.duration)
+  const totalPeriodSlots = sumSessionDurations(inserted);
   if (version) {
     version.status = 'GENERATED';
-    version.totalScheduledPeriods = inserted.length;
+    version.totalScheduledPeriods = totalPeriodSlots;
     version.hardConflicts = 0;
     version.generatedBy = user.name || user.email || 'Coordinator';
     if (mongoose.connection.readyState === 1) {
@@ -687,6 +780,7 @@ async function solveFromDesignContext(input, user = {}) {
     status: version ? version.status : 'GENERATED',
     generationSeed: solution.generationSeed,
     sessionsCreated: inserted.length,
+    scheduledPeriodSlots: totalPeriodSlots,
     sessions: inserted,
     assignments: inserted,
     metrics: solution.metrics,
@@ -700,6 +794,8 @@ module.exports = {
   ALLOWED_TRANSITIONS,
   HOD_ONLY_TARGETS: ['APPROVED', 'REJECTED', 'PUBLISHED'],
   TC_ONLY_TARGETS: ['NO_TIMETABLE', 'DRAFT', 'GENERATED', 'PENDING_HOD_APPROVAL'],
+  WEEKLY_PERIOD_CAPACITY,
+  buildPeriodCapSummary,
   solveAndPersistTimetable,
   solveFromDesignContext,
   getFacultySchedule,
