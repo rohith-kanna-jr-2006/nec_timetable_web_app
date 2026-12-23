@@ -171,30 +171,76 @@ export function resolveAuthoritativeHODFaculty(allocations = [], academicContext
 
   // Conflict state: multiple active allocations for the same course in same cohort
   if (matchingAllocations.length > 1) {
-    // Check if conflict is between HOD and TC allocations
-    const hasHodAlloc = matchingAllocations.some(a => a.assignedBy === 'HOD' || a.assignedBy === 'ADMIN');
-    const hasTcAlloc = matchingAllocations.some(a => a.assignedBy === 'TC' && a.status === 'DRAFT');
+    // Backward compatibility: missing assignedBy means 'HOD' (see filter above)
+    const isHod = (a) => (a.assignedBy || 'HOD') === 'HOD' || a.assignedBy === 'ADMIN';
+    const isTc = (a) => a.assignedBy === 'TC' && a.status === 'DRAFT';
 
-    if (hasHodAlloc && hasTcAlloc) {
+    // Deduplicate identical HOD re-submissions (same facultyId) — the UI can
+    // surface the same authoritative HOD assignment twice without that being a conflict.
+    const hodAllocs = matchingAllocations.filter(isHod);
+    const tcAllocs = matchingAllocations.filter(isTc);
+    const uniqueHod = [];
+    const seen = new Set();
+    for (const a of hodAllocs) {
+      const key = String(a.facultyId || a.facultyId?._id || '');
+      if (!seen.has(key)) { seen.add(key); uniqueHod.push(a); }
+    }
+
+    // Distinct HOD assignments for one course = real conflict (HOD must resolve)
+    if (uniqueHod.length > 1) {
       return {
         allocated: false,
         hasConflict: true,
         facultyId: null,
         facultyName: null,
-        displayFaculty: '[CONFLICT: HOD VS TC ALLOCATION]',
+        displayFaculty: '[CONFLICT: MULTIPLE ALLOCATIONS]',
         allocationType: null,
-        status: 'HOD_TC_CONFLICT',
+        status: 'HOD_ALLOCATION_CONFLICT',
       };
     }
 
+    // HOD + TC DRAFT proposal on one course: the HOD allocation stays
+    // authoritative for readiness (per spec, TC proposals count), but the
+    // course is not solver-ready until HOD ratifies — so no facultyId.
+    if (uniqueHod.length > 0 && tcAllocs.length > 0) {
+      const hod = uniqueHod[0];
+      const hodName = hod.facultyName || hod.facultyId || '';
+      const tc = tcAllocs[0];
+      const tcName = tc.facultyName || tc.facultyId || '';
+      return {
+        allocated: true,
+        hasConflict: false,
+        facultyId: null,
+        facultyName: null,
+        displayFaculty: `${hodName} (HOD) • ${tcName} (TC Proposal)`,
+        allocationType: null,
+        status: 'TC PROPOSAL',
+      };
+    }
+
+    // Single remaining allocation after dedup
+    const alloc = uniqueHod[0] || tcAllocs[0];
+    const facultyId = alloc.facultyId?._id || alloc.facultyId || null;
+    const facultyName = alloc.facultyName || facultyId;
+    if (alloc.assignedBy === 'TC' && alloc.status === 'DRAFT') {
+      return {
+        allocated: true,
+        hasConflict: false,
+        facultyId,
+        facultyName,
+        displayFaculty: `${facultyName || facultyId} (TC Proposal)`,
+        allocationType: alloc.allocationType || 'THEORY',
+        status: 'TC PROPOSAL',
+      };
+    }
     return {
-      allocated: false,
-      hasConflict: true,
-      facultyId: null,
-      facultyName: null,
-      displayFaculty: '[CONFLICT: MULTIPLE ALLOCATIONS]',
-      allocationType: null,
-      status: 'HOD_ALLOCATION_CONFLICT',
+      allocated: true,
+      hasConflict: false,
+      facultyId,
+      facultyName,
+      displayFaculty: facultyName ? `${facultyName} (${facultyId})` : facultyId,
+      allocationType: alloc.allocationType || 'THEORY',
+      status: 'HOD ALLOCATED',
     };
   }
 
@@ -463,7 +509,7 @@ export function calculateAssignmentPlanStatus(rows = [], { hasContext = true, lo
   if (pendingCount > 0) {
     return {
       state: 'PARTIAL',
-      userMessage: 'Faculty allocation is pending HOD decision or TC assignment for one or more courses.',
+      userMessage: 'Faculty allocation is pending HOD decision for one or more courses.',
       totalCourses,
       theoryCount,
       labCount,
